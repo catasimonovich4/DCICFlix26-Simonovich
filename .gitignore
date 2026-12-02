@@ -6,3 +6,4 @@ dist/
 
 # mongo-init.sh decompresses the dataset inside dataset/ during the first start and then deletes it.
 dataset/*.json
+__pycache__/

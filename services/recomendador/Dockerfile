@@ -1,0 +1,15 @@
+FROM python:3.12.16-slim-trixie AS build
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
+RUN python -m venv /venv
+COPY requirements.txt ./
+RUN /venv/bin/pip install -r requirements.txt
+
+FROM python:3.12.16-slim-trixie
+ENV PATH=/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+RUN useradd --system --no-create-home app \
+    && mkdir /data && chown app:app /data
+WORKDIR /srv
+COPY --from=build /venv /venv
+COPY app ./app
+USER app
+CMD ["python", "-m", "app.main"]

@@ -1,0 +1,98 @@
+name: dcic-flix26
+
+services:
+  mongo:
+    image: mongo:8.0.38
+    volumes:
+      - mongo_data:/data/db
+      - ./dataset:/docker-entrypoint-initdb.d
+    networks:
+      - red_datos
+    healthcheck:
+      # Healthy only when the dataset is fully loaded (the compound index is the last thing
+      # mongo-init.sh creates) and the final mongod is running: the image's temporary init
+      # server is forced to --bind_ip 127.0.0.1, the final one listens on all interfaces.
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - peliculas-proyectos
+        - --eval
+        - >-
+          const loaded = db.reviews.getIndexes().some(i => i.key.movie_id === 1 && i.key.user_id === 1);
+          const initServer = db.adminCommand({ getCmdLineOpts: 1 }).parsed.net.bindIp === '127.0.0.1';
+          quit(loaded && !initServer ? 0 : 1);
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 300s
+      start_interval: 3s
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4.3.8-management-alpine
+    hostname: rabbitmq
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - red_back
+    ports:
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+      start_interval: 3s
+    restart: unless-stopped
+
+  gateway:
+    build: ./services/gateway
+    environment:
+      PORT: ${GATEWAY_PORT:-3000}
+      MONGO_URL: ${MONGO_URL:-mongodb://mongo:27017}
+      MONGO_DB: ${MONGO_DB:-peliculas-proyectos}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://guest:guest@rabbitmq:5672}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    networks:
+      - red_front
+      - red_back
+      - red_datos
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:$${PORT}/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    restart: unless-stopped
+
+  frontend:
+    build: ./services/frontend
+    environment:
+      GATEWAY_HOST: gateway
+      GATEWAY_PORT: ${GATEWAY_PORT:-3000}
+    networks:
+      - red_front
+    ports:
+      - "8080:80"
+    depends_on:
+      gateway:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  red_front:
+  red_back:
+  red_datos:
+    internal: true
+
+volumes:
+  mongo_data:
+  rabbitmq_data:

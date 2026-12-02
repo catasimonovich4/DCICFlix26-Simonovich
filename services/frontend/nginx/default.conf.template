@@ -1,0 +1,32 @@
+# Rendered by the nginx image's envsubst step; only GATEWAY_HOST and GATEWAY_PORT are substituted.
+server {
+    listen 80;
+    server_name _;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # Docker's embedded DNS. Resolving per request (variable in proxy_pass) lets nginx start
+    # even if the gateway is not resolvable yet and follows its IP if the container is recreated.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $gateway_upstream http://${GATEWAY_HOST}:${GATEWAY_PORT};
+
+    location /api/ {
+        proxy_pass $gateway_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+    }
+
+    # SPA fallback: client-side routes such as /audit resolve to index.html.
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

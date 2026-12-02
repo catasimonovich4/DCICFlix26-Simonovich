@@ -54,6 +54,7 @@ services:
       MONGO_URL: ${MONGO_URL:-mongodb://mongo:27017}
       MONGO_DB: ${MONGO_DB:-peliculas-proyectos}
       RABBITMQ_URL: ${RABBITMQ_URL:-amqp://guest:guest@rabbitmq:5672}
+      RECOMMENDER_URL: ${RECOMMENDER_URL:-http://recomendador:8000}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     networks:
       - red_front
@@ -66,6 +67,53 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:$${PORT}/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    restart: unless-stopped
+
+  agente-limpieza:
+    build: ./services/agente-limpieza
+    environment:
+      MONGO_URL: ${MONGO_URL:-mongodb://mongo:27017}
+      MONGO_DB: ${MONGO_DB:-peliculas-proyectos}
+      CLEANING_STUB_DELAY_S: ${CLEANING_STUB_DELAY_S:-15}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    networks:
+      - red_back
+      - red_datos
+    depends_on:
+      mongo:
+        condition: service_healthy
+    # Runs once per start and exits; system_state tells it whether there is anything to do.
+    restart: "no"
+
+  recomendador:
+    build: ./services/recomendador
+    environment:
+      PORT: 8000
+      MONGO_URL: ${MONGO_URL:-mongodb://mongo:27017}
+      MONGO_DB: ${MONGO_DB:-peliculas-proyectos}
+      MODEL_DIR: /data
+      STATE_POLL_INTERVAL_S: ${STATE_POLL_INTERVAL_S:-3}
+      TRAINING_STUB_DELAY_S: ${TRAINING_STUB_DELAY_S:-5}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    volumes:
+      - recomendador_data:/data
+    networks:
+      - red_back
+      - red_datos
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)
       interval: 10s
       timeout: 5s
       retries: 3
@@ -96,3 +144,4 @@ networks:
 volumes:
   mongo_data:
   rabbitmq_data:
+  recomendador_data:

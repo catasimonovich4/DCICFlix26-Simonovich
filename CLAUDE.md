@@ -12,15 +12,16 @@ Los docentes clonan el repo y corren `docker compose up --build`. **Nada puede r
 | frontend | propio (React + Vite + TS, servido con Nginx) | UI; Nginx hace de proxy `/api` → gateway | red_front |
 | gateway | propio (Node + TS + Fastify) | Único punto de entrada del frontend. Lee de Mongo, publica interacciones en RabbitMQ, delega recomendaciones y chat | red_front, red_back, red_datos |
 | ingesta-worker | propio (Node + TS) | Consume la cola de reseñas y persiste en Mongo (ACK manual, DLQ) | red_back, red_datos |
-| agente-limpieza | propio (Node + TS) | Sanea el dataset (reglas + LLM), registra la auditoría, emite `datos.listos` | red_back, red_datos |
-| recomendador | propio (Python + FastAPI) — única excepción al stack TS, por scikit-surprise / scikit-learn | Entrena al recibir `datos.listos`, sirve recomendaciones en < 100 ms | red_back, red_datos |
+| agente-limpieza | propio (Node + TS) | Sanea el dataset (reglas + LLM) y registra la auditoría. Corre una vez y termina; marca su avance en `system_state`. Sin RabbitMQ | red_back (LLM), red_datos |
+| recomendador | propio (Python + FastAPI) — única excepción al stack TS, por scikit-surprise / scikit-learn | Entrena cuando `system_state` indica la limpieza terminada (consulta periódica), guarda el modelo en el volumen `recomendador_data`, sirve recomendaciones en < 100 ms. Sin RabbitMQ | red_back (HTTP desde el gateway), red_datos |
 | mongo | imagen oficial | Base de datos `peliculas-proyectos` | red_datos |
-| rabbitmq | imagen oficial (management) | Broker de mensajes | red_back |
+| rabbitmq | imagen oficial (management) | Broker de mensajes, solo para la ingesta de reseñas (gateway → ingesta-worker) | red_back |
 
 - El **frontend nunca** está en `red_datos`: no puede resolver ni alcanzar `mongo`.
 - `red_datos` es una red `internal: true`.
 - Solo el frontend publica un puerto para el usuario. RabbitMQ publica su panel de administración solo para la demo.
-- Estado global del sistema: documento en la colección `system_state` de Mongo. Los eventos de RabbitMQ avisan; `system_state` recuerda (warm start).
+- Estado global del sistema: documento en la colección `system_state` de Mongo. El agente de limpieza y el recomendador se coordinan **solo** a través de ese documento (no usan RabbitMQ); también es lo que permite el warm start.
+- Contratos (colas, sobre de mensajes, `system_state`, endpoints internos): [`docs/contratos.md`](docs/contratos.md). Cualquier cambio de formato se documenta ahí primero.
 
 ## Convenciones (aplicar en todos los servicios)
 - TypeScript `strict`, ESM, Node 22 LTS. Código e identificadores en inglés; textos de la UI en español.

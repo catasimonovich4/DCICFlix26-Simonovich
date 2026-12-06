@@ -1,5 +1,6 @@
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import type { Db } from 'mongodb';
+import { auditRoutes } from './audit.js';
 import { config } from './config.js';
 import { logger } from './logger.js';
 import { isMongoUp } from './mongo.js';
@@ -56,6 +57,8 @@ export function buildServer(deps: ServerDeps) {
     }
     return reply.code(result.status).send(result.body);
   }
+
+  void app.register(auditRoutes, { getDb: deps.getDb });
 
   app.get<{ Params: { userId: string } }>('/api/recommendations/user/:userId', (request, reply) =>
     proxyToRecommender(`/recommendations/user/${encodeURIComponent(request.params.userId)}`, request, reply),

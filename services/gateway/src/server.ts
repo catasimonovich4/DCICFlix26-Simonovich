@@ -1,6 +1,7 @@
 import Fastify from 'fastify';
 import type { Db } from 'mongodb';
 import { auditRoutes } from './audit.js';
+import { catalogRoutes } from './catalog.js';
 import { config } from './config.js';
 import { logger } from './logger.js';
 import { isMongoUp } from './mongo.js';
@@ -38,6 +39,7 @@ export function buildServer(deps: ServerDeps) {
     return { mongo: true, rabbitmq, counts: { movies, reviews }, ...state };
   });
 
+  void app.register(catalogRoutes, { getDb: deps.getDb });
   void app.register(auditRoutes, { getDb: deps.getDb });
   void app.register(recommendationRoutes, { getDb: deps.getDb, recommenderUrl: config.recommenderUrl });
 

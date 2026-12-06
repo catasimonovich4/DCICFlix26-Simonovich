@@ -10,6 +10,7 @@ let rabbit: RabbitHandle | null = null;
 const app = buildServer({
   getDb: () => mongo?.db ?? null,
   isRabbitConnected: () => rabbit?.isConnected() ?? false,
+  getPublisher: () => rabbit?.publishNewReview ?? null,
 });
 
 async function shutdown(signal: string): Promise<void> {

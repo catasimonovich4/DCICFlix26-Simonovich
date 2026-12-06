@@ -12,7 +12,7 @@ Los docentes clonan el repo y corren `docker compose up --build`. **Nada puede r
 | frontend | propio (React + Vite + TS, servido con Nginx) | UI; Nginx hace de proxy `/api` → gateway | red_front |
 | gateway | propio (Node + TS + Fastify) | Único punto de entrada del frontend. Lee de Mongo, publica interacciones en RabbitMQ, delega recomendaciones y chat | red_front, red_back, red_datos |
 | ingesta-worker | propio (Node + TS) | Consume la cola de reseñas y persiste en Mongo (ACK manual, DLQ) | red_back, red_datos |
-| agente-limpieza | propio (Node + TS) | Sanea el dataset (reglas + LLM) y registra la auditoría. Corre una vez y termina; marca su avance en `system_state`. Sin RabbitMQ | red_back (LLM), red_datos |
+| agente-limpieza | propio (Node + TS) | Sanea el dataset (reglas + LLM de Gemini por API externa) y registra la auditoría (`audit_log`, `audit_summary`). Corre una vez y termina; marca su avance en `system_state`. Sin RabbitMQ | red_back (salida a la API de Gemini), red_datos |
 | recomendador | propio (Python + FastAPI) — única excepción al stack TS, por scikit-surprise / scikit-learn | Entrena cuando `system_state` indica la limpieza terminada (consulta periódica), guarda el modelo en el volumen `recomendador_data`, sirve recomendaciones en < 100 ms. Sin RabbitMQ | red_back (HTTP desde el gateway), red_datos |
 | mongo | imagen oficial | Base de datos `peliculas-proyectos` | red_datos |
 | rabbitmq | imagen oficial (management) | Broker de mensajes, solo para la ingesta de reseñas (gateway → ingesta-worker) | red_back |
@@ -21,7 +21,17 @@ Los docentes clonan el repo y corren `docker compose up --build`. **Nada puede r
 - `red_datos` es una red `internal: true`.
 - Solo el frontend publica un puerto para el usuario. RabbitMQ publica su panel de administración solo para la demo.
 - Estado global del sistema: documento en la colección `system_state` de Mongo. El agente de limpieza y el recomendador se coordinan **solo** a través de ese documento (no usan RabbitMQ); también es lo que permite el warm start.
-- Contratos (colas, sobre de mensajes, `system_state`, endpoints internos): [`docs/contratos.md`](docs/contratos.md). Cualquier cambio de formato se documenta ahí primero.
+- Contratos (colas, sobre de mensajes, `system_state`, datos saneados, auditoría, endpoints): [`docs/contratos.md`](docs/contratos.md). Cualquier cambio de formato se documenta ahí primero.
+
+## LLM
+- Proveedor: **API de Google Gemini, nivel gratuito** (clave de Google AI Studio, sin tarjeta), con el SDK oficial `@google/genai`. No se usa Ollama ni ningún modelo local.
+- Modelo por defecto: `gemini-3.5-flash-lite` (`LLM_MODEL`). Los límites del nivel gratuito (RPM/TPM/RPD) se ven en el panel de AI Studio y son por proyecto; el cupo diario se reinicia a la medianoche del Pacífico.
+- La clave **no** va en el repo: los docentes reciben el `.env` por Moodle y lo colocan en la raíz. `.env.example` (versionado) lista `LLM_API_KEY` y `LLM_MODEL`; `.env` está en `.gitignore`.
+- El compose pasa las variables con interpolación y default (`LLM_API_KEY: ${LLM_API_KEY:-}`). **Nunca** `env_file:` obligatorio: el proyecto tiene que levantar sin `.env`.
+- Sin clave, o si la API falla de forma persistente, el agente completa las reglas, marca `cleaning.steps.llm` como `omitido` o `fallido` y termina la limpieza igual. En el próximo arranque con clave corre **solo** el paso pendiente (detalle en `docs/contratos.md`).
+- Respetar el nivel gratuito: una solicitud a la vez, espaciadas `LLM_MIN_INTERVAL_MS`, en lotes de `LLM_BATCH_SIZE` reseñas; ante un 429, esperar el `retryDelay` de la respuesta; si se agota el cupo diario, el paso queda `fallido` sin perder lo ya imputado.
+- Las instrucciones para el modelo van en archivos propios (`services/agente-limpieza/prompts/`), no mezcladas en el código.
+- `CLEANING_FORCE=true` vuelve a correr la limpieza aunque `system_state` diga `terminado` (sirve para probar la idempotencia: sobre datos limpios produce 0 cambios).
 
 ## Convenciones (aplicar en todos los servicios)
 - TypeScript `strict`, ESM, Node 22 LTS. Código e identificadores en inglés; textos de la UI en español.

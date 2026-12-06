@@ -138,3 +138,161 @@ h1 {
   color: #a0a0ad;
   cursor: not-allowed;
 }
+
+.page--wide {
+  max-width: 72rem;
+}
+
+.page h2 {
+  margin: 2.5rem 0 1rem;
+  font-size: 1.2rem;
+}
+
+.notice {
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  background: #3a2a0c;
+  color: #ffd27a;
+}
+
+.stat__arrow {
+  color: #a0a0ad;
+  font-weight: 400;
+}
+
+.rule-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: 0.75rem;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.rule-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 1rem;
+  border-radius: 0.75rem;
+  background: #1f1f26;
+}
+
+.rule-card__total {
+  font-size: 1.6rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.rule-card__label {
+  font-size: 0.9rem;
+}
+
+.rule-card__id {
+  font-size: 0.75rem;
+  color: #a0a0ad;
+}
+
+.run {
+  margin-bottom: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: 0.75rem;
+  background: #1f1f26;
+}
+
+.run summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.table {
+  width: 100%;
+  margin-top: 0.75rem;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.table th,
+.table td {
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid #2c2c36;
+  text-align: left;
+  vertical-align: top;
+}
+
+.table th {
+  color: #a0a0ad;
+  font-weight: 600;
+}
+
+.table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.record-row {
+  cursor: pointer;
+}
+
+.record-row:hover,
+.record-row:focus-visible,
+.record-row[aria-expanded='true'] {
+  background: #23232c;
+}
+
+.record-detail p {
+  margin: 0 0 0.5rem;
+}
+
+.record-detail__diff {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+
+.record-detail h3 {
+  margin: 0.5rem 0;
+  font-size: 0.85rem;
+  color: #a0a0ad;
+}
+
+.record-detail pre {
+  margin: 0;
+  padding: 0.75rem;
+  overflow-x: auto;
+  border-radius: 0.5rem;
+  background: #141418;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 1rem;
+}
+
+.filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+  color: #a0a0ad;
+}
+
+.filters select {
+  padding: 0.4rem 0.5rem;
+  border: 1px solid #2c2c36;
+  border-radius: 0.4rem;
+  background: #1f1f26;
+  color: #e8e8ec;
+}
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  margin-top: 1rem;
+}

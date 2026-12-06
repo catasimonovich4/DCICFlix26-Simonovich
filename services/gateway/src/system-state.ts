@@ -7,6 +7,10 @@ export interface CleaningState {
   status: 'en_progreso' | 'terminado';
   startedAt?: Date;
   finishedAt?: Date;
+  steps?: {
+    rules?: 'pendiente' | 'en_progreso' | 'terminado';
+    llm?: 'pendiente' | 'en_progreso' | 'terminado' | 'omitido' | 'fallido';
+  };
 }
 
 export interface RecommenderState {

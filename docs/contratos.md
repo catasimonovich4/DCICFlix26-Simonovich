@@ -120,7 +120,7 @@ Después de la limpieza, los servicios pueden asumir:
 | `reviews` | `user_id` | `usr_0001` … `usr_2000`, o `null` en las reseñas anónimas |
 | `reviews` | `anonymous` | `true` en las reseñas anónimas (ausente en las demás). No participan en la personalización ni en el selector de usuario, pero se muestran en la ficha de la película |
 | `reviews` | `rating` | entero 1–5, o `null` si no se pudo determinar |
-| `reviews` | `rating_imputed` | `true` si la nota la infirió el LLM (la UI la muestra como "nota inferida por IA") |
+| `reviews` | `rating_imputed` | `true` si la nota la infirió el LLM (la UI la muestra como "nota inferida por IA"); `false` en las reseñas enviadas por la plataforma |
 | `reviews` | `comment` | string, o `null` si era basura |
 | `reviews` | `date` | `Date`, o `null` si no era interpretable |
 | `reviews` | `movie_id` | `ObjectId` de una película existente |
@@ -188,8 +188,6 @@ Las escribe el agente de limpieza; el gateway solo las lee.
 
 ## RabbitMQ — ingesta de reseñas
 
-> Se implementa en un prompt posterior; por ahora solo se documenta.
-
 | Recurso | Nombre | Tipo / propiedades |
 |---|---|---|
 | Exchange | `flix.reviews` | `direct`, durable |
@@ -237,7 +235,18 @@ Mensajes persistentes (`deliveryMode: 2`), `contentType: application/json`:
 | `movie_id` | string | `ObjectId` de `movies` en hexadecimal (24 caracteres); el worker lo convierte a `ObjectId` |
 | `user_id` | string | identificador del usuario (formato del dataset: `usr_NNNN`) |
 | `rating` | entero | 1 a 5 |
-| `comment` | string | texto de la reseña |
+| `comment` | string | texto de la reseña, de 1 a 2000 caracteres (sin espacios al inicio ni al final) |
+
+### Persistencia (ingesta-worker)
+
+- `prefetch` 10 y **ACK manual después de escribir en Mongo**. Si el worker se cae antes del ACK, RabbitMQ reentrega el mensaje: nada se pierde.
+- **Upsert por `{ movie_id, user_id }`** (el índice único parcial no admite dos votos del mismo usuario): un voto nuevo del mismo usuario sobre la misma película **reemplaza** al anterior. Como el upsert es idempotente, una reentrega no duplica la reseña.
+- Campos que escribe: `user_name` (de una reseña previa del usuario, o `null`), `rating`, `comment`, `date` (= `occurredAt` del sobre), `createdAt` (= momento de la escritura; lo usa el recomendador) y `rating_imputed: false`. Nunca escribe `user_email`.
+- **Errores:**
+  - mensaje que no es JSON, sobre o `payload` inválido, o película inexistente → `nack` sin reencolar → `ingesta.reviews.dlq`;
+  - error de Mongo → hasta 3 reintentos con backoff (0,5 s, 1 s, 2 s) y, si sigue fallando, a la DLQ.
+
+  Cada caso queda en el log con el `id` del mensaje.
 
 ## HTTP — recomendador (interno, `red_back`)
 
@@ -258,13 +267,19 @@ Los dos responden `503 {"detail": "..."}` mientras no hay modelo cargado y `422`
 
 | Método y ruta | Respuesta |
 |---|---|
-| `GET /api/status` | `200` con `mongo`, `rabbitmq`, `counts`, `phase`, `cleaning` y `recommender` (`null` si no hay dato) |
+| `GET /api/status` | `200` con `mongo`, `rabbitmq`, `counts`, `phase`, `cleaning` y `recommender` (`null` si no hay dato). `rabbitmq` es `true` cuando hay un canal listo para publicar |
+| `GET /api/movies?search=&genre=&page=&pageSize=` | `200 {"items", "total", "page", "pageSize"}`. `search`: título, sin distinguir mayúsculas (el texto se escapa antes de armar la expresión regular); `genre`: género exacto; `page` ≥ 1; `pageSize` 1–50 (default 24). Ítems: `_id`, `title`, `year`, `poster`, `genres`, `imdb.rating`, ordenados por `imdb.votes` descendente |
+| `GET /api/genres` | `200 ["Action", ...]`, géneros distintos ordenados. Se cachea en memoria una vez que la fase es `listo` |
+| `GET /api/movies/:id` | `200` con el documento completo de la película; `400 {"error": "invalid_id"}` si el id no es un ObjectId; `404 {"error": "not_found"}` si no existe |
+| `GET /api/movies/:id/reviews?page=&pageSize=` | `200 {"items", "total", "page", "pageSize"}` con `_id`, `user_id`, `user_name`, `rating`, `rating_imputed`, `anonymous`, `comment`, `date`, `createdAt` (sin `user_email`). Primero las enviadas por la plataforma (`createdAt` descendente), después por `date` descendente; las fechas `null` al final. Mismos `400`/paginado que arriba |
+| `GET /api/users?search=` | `200 [{"user_id", "user_name", "reviews"}]`, como máximo 50, de `usr_0001`–`usr_2000`; `search` filtra por id o nombre. Sale de una agregación sobre `reviews` que se cachea en memoria una vez que la fase es `listo` (las cantidades no se actualizan con las reseñas nuevas hasta reiniciar el gateway) |
+| `POST /api/reviews` | Cuerpo `{"movieId", "userId", "rating", "comment"}`. Publica `review.nueva` (mensaje persistente, con confirmación del broker) y responde `202 {"id": "<id del mensaje>"}`: la reseña se persiste de forma asincrónica. `503 {"error": "not_ready"}` si la fase no es `listo`; `400 {"error": "invalid_review", "message"}` si `rating` no es entero 1–5, `comment` queda vacío o supera 2000 caracteres, el usuario está fuera del universo o la película no existe; `503 {"error": "broker_unavailable"}` si RabbitMQ no está disponible o no confirma el mensaje. **El gateway no escribe en Mongo** |
 | `GET /api/recommendations/user/:userId?limit=` | `200 [<ítem>]` con `reason` (`limit` 1–20, default 20); `404 {"error": "not_found"}` si el usuario no existe |
 | `GET /api/movies/:id/similar?limit=` | `200 [<ítem>]` sin `reason` (`limit` 1–20, default 12); `404 {"error": "not_found"}` si la película no existe |
 | `GET /api/audit/summary` | `200` con el documento `audit_summary` (sin `_id`); `404 {"error": "no_summary"}` si todavía no hay |
 | `GET /api/audit/records?rule=&entity=&page=&pageSize=` | `200 {"items": [<audit_log>], "page", "pageSize", "total"}`, ordenado por `_id`. `rule` y `entity` son opcionales; `page` ≥ 1 (default 1); `pageSize` 1–50 (default 50). Un valor inválido responde `400` |
 
-Los endpoints de auditoría responden `503 {"error": "mongo_unavailable"}` si el gateway todavía no se conectó a Mongo.
+Los endpoints de lectura (catálogo y auditoría) funcionan en cualquier fase y responden `503 {"error": "mongo_unavailable"}` si el gateway todavía no se conectó a Mongo.
 
 Los dos proxies responden `503 {"error": "not_ready", "message": "...", "phase": "..."}` si la fase no es `listo`, y `503 {"error": "recommender_unavailable", "message": "..."}` si el recomendador no responde o todavía no cargó el modelo.
 

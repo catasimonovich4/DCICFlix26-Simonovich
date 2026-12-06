@@ -1,15 +1,29 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from './App';
+import { BrowserRouter, Route, Routes } from 'react-router';
+import { Layout, NotFound } from './App';
 import { AuditPage } from './audit/AuditPage';
+import { CurrentUserProvider } from './current-user';
+import { HomePage } from './HomePage';
 import { SystemStatusProvider } from './system-status';
 import './styles.css';
 
-// /audit is reachable only by URL (no navigation link); Nginx serves index.html for it.
-const isAuditRoute = window.location.pathname.replace(/\/$/, '') === '/audit';
-
+// Nginx serves index.html for every non-asset path, so these routes work on reload too.
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <SystemStatusProvider>{isAuditRoute ? <AuditPage /> : <App />}</SystemStatusProvider>
+    <SystemStatusProvider>
+      <CurrentUserProvider>
+        <BrowserRouter>
+          <Routes>
+            {/* Reachable only by URL: no navigation link points here. */}
+            <Route path="/audit" element={<AuditPage />} />
+            <Route element={<Layout />}>
+              <Route index element={<HomePage />} />
+              <Route path="*" element={<NotFound />} />
+            </Route>
+          </Routes>
+        </BrowserRouter>
+      </CurrentUserProvider>
+    </SystemStatusProvider>
   </StrictMode>,
 );

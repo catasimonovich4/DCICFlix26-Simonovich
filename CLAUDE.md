@@ -11,7 +11,7 @@ Los docentes clonan el repo y corren `docker compose up --build`. **Nada puede r
 |---|---|---|---|
 | frontend | propio (React + Vite + TS, servido con Nginx) | UI; Nginx hace de proxy `/api` → gateway | red_front |
 | gateway | propio (Node + TS + Fastify) | Único punto de entrada del frontend. Lee de Mongo, publica interacciones en RabbitMQ, delega recomendaciones y chat | red_front, red_back, red_datos |
-| ingesta-worker | propio (Node + TS) | Consume la cola de reseñas y persiste en Mongo (ACK manual, DLQ) | red_back, red_datos |
+| ingesta-worker | propio (Node + TS) | Consume `ingesta.reviews` (prefetch 10) y persiste cada reseña con un upsert por `{ movie_id, user_id }` y `createdAt`; ACK manual después de escribir, mensajes inválidos y fallas persistentes de Mongo a la DLQ. Healthcheck HTTP interno, sin puertos publicados | red_back, red_datos |
 | agente-limpieza | propio (Node + TS) | Sanea el dataset (reglas + LLM de Gemini por API externa) y registra la auditoría (`audit_log`, `audit_summary`). Corre una vez y termina; marca su avance en `system_state`. Sin RabbitMQ | red_back (salida a la API de Gemini), red_datos |
 | recomendador | propio (Python + FastAPI) — única excepción al stack TS, por scikit-surprise / scikit-learn | Recomendador híbrido (TF-IDF de contenido + SVD de Surprise + calidad por WR de IMDb). Entrena cuando `system_state` indica la limpieza terminada (consulta periódica), guarda el modelo en el volumen `recomendador_data` y sirve tops precalculados en < 100 ms. Con el sistema `listo` incorpora reseñas nuevas (`createdAt`) y reentrena en segundo plano. Evaluación offline: `evaluate.py` → `docs/evaluacion.md`. Sin RabbitMQ | red_back (HTTP desde el gateway), red_datos |
 | mongo | imagen oficial | Base de datos `peliculas-proyectos` | red_datos |
@@ -49,3 +49,27 @@ Los docentes clonan el repo y corren `docker compose up --build`. **Nada puede r
 ## Forma de trabajo
 - Las tareas llegan como prompts numerados guardados en `docs/prompts/`.
 - Al terminar cada tarea, reportá qué archivos creaste o modificaste, cómo lo verificaste y qué quedó pendiente o con riesgo.
+
+## Flujo de Git
+- `master` es **producción**; `develop` es la rama de **integración**. Todo cambio entra primero a `develop`.
+- **Al empezar cada tarea**, crear la rama desde `develop` actualizado:
+  ```
+  git checkout develop && git pull
+  git checkout -b feat/<nombre-de-la-tarea>
+  ```
+- Commits chicos y lógicos, uno por tema, con mensajes en español en formato Conventional Commits (`feat(servicio): ...`, `fix(...)`, `docs: ...`, `chore: ...`, `build(...)`).
+- **Al terminar:** `git push -u origin feat/<nombre-de-la-tarea>` y reportar la lista de commits más una descripción sugerida para el PR, con `develop` como base.
+- **Prohibido:**
+  - push, merge o commits directos a `develop` o `master`;
+  - `--force`;
+  - rebase de ramas ya publicadas;
+  - abrir, aprobar o mergear PRs. **Los PRs los hace la usuaria.**
+- **Si la rama tiene conflictos con `develop`:** mergear `develop` en la rama (`git merge develop`, nunca rebase), resolver los conflictos, verificar que todo siga funcionando y hacer push.
+- **Nunca** commitear `.env`, `docker-compose.override.yml` ni `dataset/*.json`. Antes de cada commit, revisar `git diff --cached` buscando claves (`AIza`, `LLM_API_KEY=` con valor). Si aparece una clave, frenar y avisar.
+
+## Cupo del LLM (Gemini, nivel gratuito)
+- Cada cold start completo consume unas **54 solicitudes** a Gemini, y el cupo diario es limitado y compartido con la evaluación de los docentes.
+- **Evitar `docker compose down -v`.** Para reiniciar, usar `docker compose down` / `up` o `docker compose restart <servicio>`, que mantienen la base limpia.
+- Si una verificación **necesita** un cold start, hacerlo **sin LLM**: desactivarlo para esa corrida sin modificar `.env`, con `docker compose --env-file /dev/null ...` (Bash) o `--env-file NUL` (PowerShell). El paso queda `omitido` y las reglas se prueban igual. Detalle en el README.
+  - Los `up` siguientes de esa base también van con `--env-file`: el primer arranque con clave corre el paso pendiente y consume las ~54 solicitudes.
+- Un cold start **con** LLM solo se hace si la usuaria lo pide explícitamente. Reportar siempre cuántas solicitudes a Gemini consumió cada verificación.

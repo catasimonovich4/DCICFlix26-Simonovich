@@ -104,3 +104,104 @@ export async function fetchAuditRecords(query: AuditRecordsQuery, signal?: Abort
   }
   return (await response.json()) as AuditRecordsPage;
 }
+
+// Catalog, reviews and recommendations (docs/contratos.md, "HTTP — gateway").
+export interface Page<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface MovieSummary {
+  _id: string;
+  title: string;
+  year?: number | null;
+  poster?: string;
+  genres?: string[];
+  imdb?: { rating?: number | null };
+}
+
+export interface MovieDetail extends MovieSummary {
+  plot?: string;
+  fullplot?: string;
+  cast?: string[];
+  directors?: string[];
+  writers?: string[];
+  runtime?: number | null;
+  rated?: string;
+  countries?: string[];
+  languages?: string[];
+  released?: string;
+  imdb?: { rating?: number | null; votes?: number | null };
+}
+
+export interface Review {
+  _id: string;
+  user_id: string | null;
+  user_name?: string | null;
+  rating: number | null;
+  rating_imputed?: boolean;
+  anonymous?: boolean;
+  comment: string | null;
+  date?: string | null;
+  createdAt?: string;
+}
+
+export interface UserSummary {
+  user_id: string;
+  user_name: string | null;
+  reviews: number;
+}
+
+export type Reason = { type: 'porque_te_gusto'; movieId: string; title: string | null } | { type: 'popular' };
+
+export interface RecommendedMovie {
+  movieId: string;
+  score: number;
+  title: string | null;
+  poster: string | null;
+  year: number | null;
+  genres: string[];
+  imdb: { rating: number | null };
+  reason?: Reason;
+}
+
+/** Error with the gateway's status code and, when present, its user-facing message. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function toApiError(response: Response): Promise<ApiError> {
+  const body = (await response.json().catch(() => null)) as { message?: string } | null;
+  return new ApiError(response.status, body?.message ?? `HTTP ${response.status}`);
+}
+
+export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(url, { signal });
+  if (!response.ok) throw await toApiError(response);
+  return (await response.json()) as T;
+}
+
+export interface NewReview {
+  movieId: string;
+  userId: string;
+  rating: number;
+  comment: string;
+}
+
+/** Resolves with the message id: the review is queued (202), not yet persisted. */
+export async function postReview(review: NewReview): Promise<string> {
+  const response = await fetch('/api/reviews', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(review),
+  });
+  if (response.status !== 202) throw await toApiError(response);
+  return ((await response.json()) as { id: string }).id;
+}

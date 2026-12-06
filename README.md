@@ -22,6 +22,11 @@ Si el `.env` se agrega después del primer arranque, basta con volver a correr `
 
 ## Motor de recomendaciones
 
+Híbrido: contenido (TF-IDF sobre géneros, directores, actores principales y sinopsis), filtrado colaborativo (SVD de `scikit-surprise`) y calidad (rating ponderado de IMDb). Detalle de endpoints y actualización en segundo plano en [`docs/contratos.md`](docs/contratos.md); métricas offline en [`docs/evaluacion.md`](docs/evaluacion.md).
+
+- Latencia a través del gateway: `scripts/bench-recs.sh` (p50 y p95 de 200 consultas por endpoint).
+- Evaluación offline: `docker compose exec recomendador python evaluate.py`.
+
 ## Integraciones con LLM
 
 ## Ruta de auditoría `/audit`

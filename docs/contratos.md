@@ -16,6 +16,7 @@ El agente de limpieza y el recomendador **no usan RabbitMQ**: se coordinan solo 
 - **Cold start:** no hay documento → el agente limpia (`curando` → `indexando`) → el recomendador, que consultaba `system_state` periódicamente, entrena y marca `listo`.
 - **Warm start:** el documento ya dice `cleaning.status: "terminado"` → el agente termina sin hacer nada y el recomendador carga el modelo del volumen `recomendador_data` sin entrenar. La fase es `listo` desde el principio. Si el paso del LLM había quedado `omitido` o `fallido` y ahora hay clave, el agente corre **solo** ese paso, sin cambiar la fase (ver [Pasos de la limpieza](#pasos-de-la-limpieza-y-corridas-posteriores)).
 - **Modelo perdido:** `cleaning.status: "terminado"` pero no hay modelo en el volumen (o el modelo corresponde a otra limpieza) → el recomendador reentrena; la limpieza no se vuelve a correr.
+- **Con el sistema `listo`:** el recomendador revisa cada `REFRESH_INTERVAL_S` si hay reseñas nuevas o una limpieza posterior y se actualiza en segundo plano, sin cambiar la fase (ver [Actualización en segundo plano](#actualización-en-segundo-plano)).
 
 ## Mongo — colección `system_state`
 
@@ -51,18 +52,38 @@ Un único documento, `_id: "global"`. Las fechas se guardan como `Date` de BSON 
 | `phase: "curando"` | agente-limpieza | al empezar la limpieza |
 | `phase: "indexando"` | agente-limpieza | al terminar la limpieza |
 | `phase: "indexando"` | recomendador | solo al **re**entrenar con la limpieza ya terminada (modelo perdido), para que el sistema no figure `listo` mientras no puede recomendar |
-| `recommender.*` | recomendador | `esperando` mientras la limpieza no terminó; `entrenando` durante el entrenamiento; `listo` con `trainedAt`, `modelVersion` y `dataWatermark` |
+| `recommender.*` | recomendador | `esperando` mientras la limpieza no terminó; `entrenando` durante el entrenamiento de arranque; `listo` con `trainedAt`, `modelVersion` y `dataWatermark`. Un reentrenamiento en segundo plano no pasa por `entrenando`: al terminar actualiza `trainedAt`, `modelVersion` y `dataWatermark` |
+| `recommender.dataWatermark` | recomendador | además, cada vez que incorpora reseñas nuevas sin reentrenar |
 | `phase: "listo"` | recomendador | al terminar de entrenar o de cargar el modelo |
 
 El gateway **solo lee** `system_state`.
 
 ### `dataWatermark`
 
-Fecha (`date`) de la reseña más reciente que el recomendador ya incorporó a su modelo. Se calcula y se guarda al entrenar. Más adelante el recomendador la va a usar para detectar reseñas nuevas consultando Mongo periódicamente (`reviews.date > dataWatermark`).
+Instante hasta el que las reseñas nuevas ya están reflejadas en las recomendaciones que sirve el recomendador. Se compara con el campo **`createdAt`** de las reseñas (no con `date`: el dataset trae fechas de reseña futuras, hasta 2027).
+
+- Al entrenar vale el momento en que se empezaron a leer los datos: toda reseña persistida antes está en el modelo.
+- Cuando el recomendador incorpora reseñas nuevas sin reentrenar, avanza al `createdAt` más reciente que procesó.
 
 ### Modelo en disco
 
-El recomendador guarda el modelo en el volumen `recomendador_data`. Junto con el modelo guarda el `cleaning.finishedAt` de la limpieza con la que entrenó: si al arrancar no coincide con el de `system_state` (por ejemplo, se borró solo el volumen de Mongo), el modelo se considera desactualizado y se reentrena.
+El recomendador guarda el modelo en el volumen `recomendador_data`, en `model.joblib` (escrito en un archivo temporal y renombrado, así nunca queda a medio escribir). Contiene el vectorizador TF-IDF, la matriz TF-IDF, los similares de cada película, el top 20 de cada usuario, el modelo SVD de Surprise y los metadatos: `modelVersion`, `trainedAt`, `dataWatermark`, `cleaningFinishedAt` y `reviewCount`.
+
+`cleaningFinishedAt` es el `cleaning.finishedAt` de la limpieza con la que entrenó: si al arrancar no coincide con el de `system_state` (por ejemplo, se borró solo el volumen de Mongo), el modelo se considera desactualizado y se reentrena. Con el modelo en `model.joblib` intacto, el arranque solo lo carga (warm start).
+
+### Actualización en segundo plano
+
+Una vez `listo`, el recomendador revisa cada `REFRESH_INTERVAL_S` (default 60 s), sin bloquear las consultas:
+
+| Detecta | Hace |
+|---|---|
+| Reseñas con `createdAt` > `dataWatermark` | Recalcula en el momento el top de cada usuario afectado (perfil de contenido con todas sus reseñas y su vector SVD actual, si lo tiene) y avanza `dataWatermark` |
+| `RETRAIN_EVERY_N_REVIEWS` (default 50) o más reseñas con `createdAt` posterior al entrenamiento | Reentrena todo en otro hilo |
+| `cleaning.finishedAt` posterior al `cleaningFinishedAt` del modelo (por ejemplo, el paso del LLM se completó en un arranque posterior) | Reentrena todo en otro hilo |
+
+Mientras reentrena sigue sirviendo el modelo anterior y la fase sigue en `listo`. Al terminar reemplaza el modelo en memoria de una sola vez (una única referencia) y lo guarda en el volumen. Los cambios incrementales viven solo en memoria: después de un reinicio se vuelven a aplicar desde el `dataWatermark` del archivo.
+
+Para que esto funcione, **toda reseña nueva debe tener `createdAt`** (ver [Mongo — datos saneados](#mongo--datos-saneados-movies-reviews)). El recomendador crea el índice parcial `createdAt_1` (`partialFilterExpression: { createdAt: { $exists: true } }`) para que esta consulta no recorra la colección.
 
 ### Pasos de la limpieza y corridas posteriores
 
@@ -103,6 +124,7 @@ Después de la limpieza, los servicios pueden asumir:
 | `reviews` | `comment` | string, o `null` si era basura |
 | `reviews` | `date` | `Date`, o `null` si no era interpretable |
 | `reviews` | `movie_id` | `ObjectId` de una película existente |
+| `reviews` | `createdAt` | `Date` del momento en que se persistió. Ausente en las reseñas del dataset; **obligatorio** en toda reseña nueva (la escribe el ingesta-worker) |
 
 **Índice único parcial** en `reviews`: `movie_id_1_user_id_1_unique`, `{ movie_id: 1, user_id: 1 }` con `partialFilterExpression: { user_id: { $type: "string" } }`. Garantiza un solo voto por usuario identificado y película; las reseñas anónimas (`user_id: null`) quedan fuera. Una segunda inserción del mismo usuario para la misma película falla con el error de clave duplicada (código `11000`): el ingesta-worker debe tratarlo como un voto que ya existe. El agente lo crea antes de borrar el índice no único `movie_id_1_user_id_1` de `mongo-init.sh`, así siempre hay un índice con esas claves (el healthcheck de mongo lo busca).
 
@@ -193,7 +215,7 @@ Mensajes persistentes (`deliveryMode: 2`), `contentType: application/json`:
 ### `review.nueva`
 
 - **Publica:** gateway, al recibir una reseña del frontend (ya validada).
-- **Consume:** ingesta-worker, que la persiste en la colección `reviews`. ACK manual después de escribir en Mongo; un mensaje inválido se rechaza sin reencolar (`nack`, `requeue: false`) y termina en `ingesta.reviews.dlq`.
+- **Consume:** ingesta-worker, que la persiste en la colección `reviews` con `createdAt` (fecha de persistencia, obligatoria: el recomendador la usa para detectar reseñas nuevas). ACK manual después de escribir en Mongo; un mensaje inválido se rechaza sin reencolar (`nack`, `requeue: false`) y termina en `ingesta.reviews.dlq`.
 
 ```json
 {
@@ -224,19 +246,36 @@ Base: `http://recomendador:8000`. Solo lo llama el gateway.
 | Método y ruta | Respuesta |
 |---|---|
 | `GET /health` | `200 {"status": "ok"}` desde que arranca el servidor |
-| `GET /recommendations/user/{user_id}` | `200 {"user_id": "...", "items": []}` si está listo; `503 {"detail": "..."}` si no |
-| `GET /similar/{movie_id}` | `200 {"movie_id": "...", "items": []}` si está listo; `503 {"detail": "..."}` si no |
+| `GET /recommendations/user/{user_id}?limit=20` | `200 [{"movieId", "score", "reason"}]`, el top precalculado del usuario (`limit` 1–20, default 20). `404` si el usuario no está en `usr_0001`…`usr_2000` |
+| `GET /similar/{movie_id}?limit=12` | `200 [{"movieId", "score"}]` (`limit` 1–20, default 12). `404` si la película no existe |
+
+Los dos responden `503 {"detail": "..."}` mientras no hay modelo cargado y `422` si `limit` es inválido. Son búsquedas en memoria: no calculan nada en la petición.
+
+- `score`: en las recomendaciones, `α·svd + β·contenido + γ·calidad` con cada componente normalizado a [0, 1] entre los candidatos del usuario; en los similares, `w_sim·coseno + w_q·WR_normalizado`. Pesos en `docker-compose.yml`.
+- `reason`: `{"type": "porque_te_gusto", "movieId": "..."}` (la película que el usuario puntuó alto más parecida a la recomendada) o `{"type": "popular"}` (ninguna se parece lo suficiente, o el usuario no tiene reseñas y recibe el top por WR).
 
 ## HTTP — gateway (público, vía Nginx del frontend)
 
 | Método y ruta | Respuesta |
 |---|---|
 | `GET /api/status` | `200` con `mongo`, `rabbitmq`, `counts`, `phase`, `cleaning` y `recommender` (`null` si no hay dato) |
-| `GET /api/recommendations/user/:userId` | proxy a `/recommendations/user/{user_id}` |
-| `GET /api/movies/:id/similar` | proxy a `/similar/{movie_id}` |
+| `GET /api/recommendations/user/:userId?limit=` | `200 [<ítem>]` con `reason` (`limit` 1–20, default 20); `404 {"error": "not_found"}` si el usuario no existe |
+| `GET /api/movies/:id/similar?limit=` | `200 [<ítem>]` sin `reason` (`limit` 1–20, default 12); `404 {"error": "not_found"}` si la película no existe |
 | `GET /api/audit/summary` | `200` con el documento `audit_summary` (sin `_id`); `404 {"error": "no_summary"}` si todavía no hay |
 | `GET /api/audit/records?rule=&entity=&page=&pageSize=` | `200 {"items": [<audit_log>], "page", "pageSize", "total"}`, ordenado por `_id`. `rule` y `entity` son opcionales; `page` ≥ 1 (default 1); `pageSize` 1–50 (default 50). Un valor inválido responde `400` |
 
 Los endpoints de auditoría responden `503 {"error": "mongo_unavailable"}` si el gateway todavía no se conectó a Mongo.
 
 Los dos proxies responden `503 {"error": "not_ready", "message": "...", "phase": "..."}` si la fase no es `listo`, y `503 {"error": "recommender_unavailable", "message": "..."}` si el recomendador no responde o todavía no cargó el modelo.
+
+Cada ítem completa la respuesta del recomendador con **una sola** consulta `$in` a `movies` (con proyección); las películas que ya no existen se omiten:
+
+```json
+{
+  "movieId": "573a1396f29313caabce4a9a", "score": 0.7189,
+  "title": "The Godfather", "poster": "https://...", "year": 1972, "genres": ["Crime", "Drama"], "imdb": { "rating": 9.2 },
+  "reason": { "type": "porque_te_gusto", "movieId": "573a139af29313caabcef0ad", "title": "Casino" }
+}
+```
+
+Las dos rutas devuelven el header `Server-Timing` con `recommender`, `mongo` y `total` (ms). Si falla la consulta a Mongo responden `503 {"error": "mongo_unavailable"}`.

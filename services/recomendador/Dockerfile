@@ -13,5 +13,6 @@ RUN useradd --system --no-create-home app \
 WORKDIR /srv
 COPY --from=build /venv /venv
 COPY app ./app
+COPY evaluate.py ./
 USER app
 CMD ["python", "-m", "app.main"]

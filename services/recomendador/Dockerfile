@@ -5,7 +5,9 @@ COPY requirements.txt ./
 RUN /venv/bin/pip install -r requirements.txt
 
 FROM python:3.12.16-slim-trixie
-ENV PATH=/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# Surprise creates its builtin-datasets folder on import; the app user has no home directory.
+ENV PATH=/venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+    SURPRISE_DATA_FOLDER=/tmp/surprise_data
 RUN useradd --system --no-create-home app \
     && mkdir /data && chown app:app /data
 WORKDIR /srv

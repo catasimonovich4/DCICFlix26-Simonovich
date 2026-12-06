@@ -5,6 +5,7 @@ import { Layout, NotFound } from './App';
 import { AuditPage } from './audit/AuditPage';
 import { CurrentUserProvider } from './current-user';
 import { HomePage } from './HomePage';
+import { MoviePage } from './MoviePage';
 import { SystemStatusProvider } from './system-status';
 import './styles.css';
 
@@ -19,6 +20,7 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/audit" element={<AuditPage />} />
             <Route element={<Layout />}>
               <Route index element={<HomePage />} />
+              <Route path="/movies/:id" element={<MoviePage />} />
               <Route path="*" element={<NotFound />} />
             </Route>
           </Routes>

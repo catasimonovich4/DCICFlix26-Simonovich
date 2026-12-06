@@ -105,7 +105,18 @@ services:
       MONGO_DB: ${MONGO_DB:-peliculas-proyectos}
       MODEL_DIR: /data
       STATE_POLL_INTERVAL_S: ${STATE_POLL_INTERVAL_S:-3}
-      TRAINING_STUB_DELAY_S: ${TRAINING_STUB_DELAY_S:-5}
+      REFRESH_INTERVAL_S: ${REFRESH_INTERVAL_S:-60}
+      RETRAIN_EVERY_N_REVIEWS: ${RETRAIN_EVERY_N_REVIEWS:-50}
+      # Similar movies: w_sim·cosine + w_q·WR_norm.
+      SIMILAR_W_SIM: ${SIMILAR_W_SIM:-0.85}
+      SIMILAR_W_QUALITY: ${SIMILAR_W_QUALITY:-0.15}
+      # "Recomendadas para vos": α·svd + β·content + γ·quality.
+      HYBRID_ALPHA: ${HYBRID_ALPHA:-0.5}
+      HYBRID_BETA: ${HYBRID_BETA:-0.35}
+      HYBRID_GAMMA: ${HYBRID_GAMMA:-0.15}
+      SVD_N_FACTORS: ${SVD_N_FACTORS:-50}
+      SVD_N_EPOCHS: ${SVD_N_EPOCHS:-20}
+      SVD_REG_ALL: ${SVD_REG_ALL:-0.05}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - recomendador_data:/data

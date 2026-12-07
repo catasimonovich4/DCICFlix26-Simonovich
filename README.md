@@ -243,7 +243,7 @@ Las reseñas con nota `null` y un comentario real son una ambigüedad semántica
 
 ## 6. Auditoría: ruta oculta `/audit`
 
-**Confirmado:** <http://localhost:8080/audit> existe, **no está enlazada** en la navegación pública (solo se llega por URL) y se actualiza sola cuando termina una corrida. Muestra:
+<http://localhost:8080/audit> **no está enlazada** en la navegación pública (solo se llega por URL) y se actualiza sola cuando termina una corrida. Muestra:
 
 - **Métricas macro:** películas y reseñas antes y después, y la cantidad de correcciones por regla.
 - **Corridas:** modo (`completa`, `solo_llm`, `forzada`), duración, cambios por paso y estado del LLM.

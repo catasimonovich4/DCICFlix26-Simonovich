@@ -4,7 +4,7 @@ import type { FieldRule, ReviewDoc } from '../types.js';
 const IDENTIFIED_USER = /^usr_(\d{4})$/;
 const MAX_USER = 2000;
 
-export function isIdentifiedUser(userId: unknown): userId is string {
+function isIdentifiedUser(userId: unknown): userId is string {
   if (typeof userId !== 'string') return false;
   const match = IDENTIFIED_USER.exec(userId);
   return match !== null && Number(match[1]) >= 1 && Number(match[1]) <= MAX_USER;

@@ -26,7 +26,7 @@ export function Stars({ value, label }: { value: number; label?: string }) {
   );
 }
 
-export interface CardMovie {
+interface CardMovie {
   id: string;
   title: string;
   poster?: string | null;

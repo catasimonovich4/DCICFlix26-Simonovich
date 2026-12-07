@@ -3,7 +3,7 @@ import type { UserSummary } from './api';
 
 const STORAGE_KEY = 'dcic-flix.user';
 
-export type SelectedUser = Pick<UserSummary, 'user_id' | 'user_name'>;
+type SelectedUser = Pick<UserSummary, 'user_id' | 'user_name'>;
 
 interface CurrentUserValue {
   user: SelectedUser | null;

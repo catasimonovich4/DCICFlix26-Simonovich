@@ -30,7 +30,7 @@ interface ReviewDoc {
   user_id: string | null;
 }
 
-export interface UserSummary {
+interface UserSummary {
   user_id: string;
   user_name: string | null;
   reviews: number;
@@ -109,7 +109,6 @@ export const catalogRoutes: FastifyPluginAsync<{ getDb: () => Db | null; movieSe
     async (request) => {
       const { search, genre, page, pageSize } = request.query;
       const text = search?.trim();
-      // Text search (title, people, genre, year) with relevance order runs on the in-memory index.
       if (text) return movieSearch.search(text, genre, page, pageSize);
       const filter: Filter<MovieDoc> = {};
       if (genre) filter.genres = genre;

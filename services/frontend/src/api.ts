@@ -36,7 +36,7 @@ export async function fetchStatus(signal?: AbortSignal): Promise<SystemStatus> {
 }
 
 // Mirror GET /api/audit/summary and GET /api/audit/records (docs/contratos.md).
-export interface AuditStep {
+interface AuditStep {
   step: string;
   durationMs: number;
   changes: number;
@@ -78,7 +78,7 @@ export interface AuditRecordsPage {
   total: number;
 }
 
-export interface AuditRecordsQuery {
+interface AuditRecordsQuery {
   rule?: string;
   entity?: string;
   page: number;
@@ -175,7 +175,7 @@ export interface RecommendedMovie {
 }
 
 /** Error with the gateway's status code and, when present, its user-facing message. */
-export class ApiError extends Error {
+class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
@@ -195,7 +195,7 @@ export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> 
   return (await response.json()) as T;
 }
 
-export interface NewReview {
+interface NewReview {
   movieId: string;
   userId: string;
   rating: number;

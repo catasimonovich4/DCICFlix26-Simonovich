@@ -13,7 +13,7 @@ interface ReviewBody {
   comment?: unknown;
 }
 
-export interface ReviewRoutesOptions {
+interface ReviewRoutesOptions {
   getDb: () => Db | null;
   /** null while the gateway has not connected to RabbitMQ yet. */
   getPublisher: () => ((payload: NewReviewPayload) => Promise<string>) | null;

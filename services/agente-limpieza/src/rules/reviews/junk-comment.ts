@@ -10,7 +10,7 @@ const JUNK_WORDS = new Set(['none', 'test', 'asdf', 'idk', 'n/a', 'null', 'no co
 const ONLY_PUNCTUATION = /^[\p{P}\p{S}\s]+$/u;
 const ONLY_DIGITS = /^\d+$/;
 
-export function isJunkComment(comment: unknown): boolean {
+function isJunkComment(comment: unknown): boolean {
   if (typeof comment !== 'string') return false;
   const text = comment.trim();
   return text === '' || ONLY_PUNCTUATION.test(text) || ONLY_DIGITS.test(text) || JUNK_WORDS.has(text.toLowerCase());

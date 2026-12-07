@@ -1,7 +1,11 @@
 import { Fragment, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { fetchAuditRecords, fetchAuditSummary, type AuditRecord, type AuditRecordsPage, type AuditSummary } from '../api';
-import { PhaseBanner } from '../PhaseBanner';
+import { Footer } from '../components';
+import { Logo } from '../Logo';
+import { StartupProgress } from '../startup';
+import '../styles/audit.css';
+import '../styles/header.css';
 import { useSystemStatus } from '../system-status';
 import { LLM_STATUS_LABELS, RULES, RUN_MODE_LABELS, STEP_LABELS, ruleLabel } from './rules';
 
@@ -40,7 +44,7 @@ function SummaryPanel({ summary }: { summary: AuditSummary }) {
         <BeforeAfter label="Reseñas (antes → después)" before={summary.reviews.before} after={summary.reviews.after} />
       </dl>
 
-      <h2>Correcciones por regla</h2>
+      <h2 className="section-title">Correcciones por regla</h2>
       <ul className="rule-cards">
         {RULES.map((rule) => (
           <li key={rule.id} className="rule-card">
@@ -51,7 +55,7 @@ function SummaryPanel({ summary }: { summary: AuditSummary }) {
         ))}
       </ul>
 
-      <h2>Corridas</h2>
+      <h2 className="section-title">Corridas</h2>
       {runs.map((run) => (
         <details key={run.startedAt} className="run" open={run === runs[0]}>
           <summary>
@@ -137,8 +141,8 @@ function RecordsPanel({ reloadKey }: { reloadKey: string }) {
   const visibleRules = RULES.filter((option) => !entity || option.entity === entity);
 
   return (
-    <section>
-      <h2>Registros</h2>
+    <section className="audit__records">
+      <h2 className="section-title">Registros</h2>
       <div className="filters">
         <label>
           Entidad
@@ -178,6 +182,7 @@ function RecordsPanel({ reloadKey }: { reloadKey: string }) {
       {error && <p className="error">No se pudieron cargar los registros.</p>}
       {data && (
         <>
+          <div className="table-wrap">
           <table className="table table--records">
             <thead>
               <tr>
@@ -217,15 +222,16 @@ function RecordsPanel({ reloadKey }: { reloadKey: string }) {
               ))}
             </tbody>
           </table>
+          </div>
           <div className="pagination">
-            <button type="button" className="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-              Anterior
+            <button type="button" className="button button--ghost" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+              ‹ Anterior
             </button>
             <span>
-              Página {page} de {pages}
+              Página <strong>{page}</strong> de {pages}
             </span>
-            <button type="button" className="button" disabled={page >= pages} onClick={() => setPage(page + 1)}>
-              Siguiente
+            <button type="button" className="button button--ghost" disabled={page >= pages} onClick={() => setPage(page + 1)}>
+              Siguiente ›
             </button>
           </div>
         </>
@@ -259,14 +265,19 @@ export function AuditPage() {
   return (
     <>
       {/* Logo only: the public navigation (search, user) does not apply to this page. */}
-      <header className="header">
-        <Link to="/" className="header__logo">
-          DCIC-Flix26
-        </Link>
+      <header className="header header--solid">
+        <div className="header__inner">
+          <Link to="/explorar" className="header__logo" aria-label="DCIC-Flix26, ir a Explorar">
+            <Logo variant="full" alt="" className="header__logo-full" />
+            <Logo variant="icon" alt="" className="header__logo-icon" />
+          </Link>
+          <span className="chip chip--accent">Ruta interna</span>
+        </div>
       </header>
-      <PhaseBanner />
-      <main className="page page--wide">
-        <h1>Auditoría de limpieza</h1>
+      <StartupProgress />
+      <main className="page audit">
+        <p className="audit__eyebrow">Agente de limpieza</p>
+        <h1 className="audit__title brand-heading">Auditoría de limpieza</h1>
         {status && inProgress && (
           <p className="notice" role="status">
             La limpieza del catálogo todavía está en curso. Los datos se actualizan cuando termine.
@@ -279,6 +290,7 @@ export function AuditPage() {
         {summary ? <SummaryPanel summary={summary} /> : !error && !inProgress && <p>No hay auditoría registrada.</p>}
         {summary && <RecordsPanel reloadKey={reloadKey} />}
       </main>
+      <Footer />
     </>
   );
 }

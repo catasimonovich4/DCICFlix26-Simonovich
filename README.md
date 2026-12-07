@@ -26,7 +26,7 @@ docker compose up --build
 
 | Arranque | Duración | Estado de la interfaz |
 |---|---|---|
-| Primero (cold start) | **~6–7 min**. La imputación de notas con el LLM tarda unos 6 min, porque el nivel gratuito obliga a espaciar las solicitudes; las reglas tardan ~5 s y el entrenamiento ~30 s | Se puede navegar el catálogo, ver la ficha y leer las reseñas desde el primer momento. Un aviso indica la curación en curso, y las recomendaciones y los votos quedan bloqueados hasta que el sistema está `listo` |
+| Primero (cold start) | **~6–7 min**. La imputación de notas con el LLM tarda unos 6 min, porque el nivel gratuito obliga a espaciar las solicitudes; las reglas tardan ~5 s y el entrenamiento ~30 s | Se puede navegar el catálogo, ver la ficha y leer las reseñas desde el primer momento. Una tarjeta flotante muestra el progreso por etapas (Normalizando → Deduplicando → Reseñas → Imputando con IA, lote *x* de *y* → Entrenando recomendador → Listo). Las recomendaciones y los votos quedan bloqueados hasta que el sistema está `listo`, y se habilitan solos |
 | Siguientes (warm start) | ~20 s, casi todo de espera al healthcheck de Mongo | Todo habilitado desde el inicio |
 
 **Variantes**
@@ -40,6 +40,25 @@ docker compose up --build
 | Agregar el `.env` después | `docker compose up` | El agente corre **solo** el paso pendiente del LLM. El recomendador detecta el cambio y reentrena en segundo plano sin dejar de responder |
 
 > Después de un arranque con `--env-file`, los siguientes `up` sobre esa base también deben llevarlo si se quiere seguir sin LLM: el primer `up` con clave ejecuta el paso pendiente.
+
+### Interfaz
+
+| Ruta | Qué muestra |
+|---|---|
+| `/` | Bienvenida: mosaico de los pósters más votados, cifras en vivo (películas, reseñas y usuarios), selector de usuario y estado del sistema |
+| `/explorar` | Héroe con carrusel (las recomendaciones del usuario elegido o, si no hay usuario o el sistema no está listo, las mejor valoradas), filas "Recomendadas para vos" con el motivo, "Mejor valoradas" y por género, y el catálogo completo con chips de género, búsqueda ampliada y paginado |
+| `/movies/:id` | Ficha: datos, nota de IMDb, sinopsis con el selector de traducción, dirección y reparto (cada persona abre una búsqueda), calificación, reseñas y películas similares |
+| `/audit` | Auditoría de la limpieza (ruta oculta, ver [sección 6](#6-auditoría-ruta-oculta-audit)) |
+
+Paleta oscura con el azul institucional del DCIC como acento, tipografías Russo One (marca y títulos) e Inter (resto), empaquetadas con `@fontsource`. En mobile el héroe se apila, las filas se deslizan con el dedo y el encabezado pasa a un menú compacto. Las animaciones se desactivan con `prefers-reduced-motion`.
+
+| Bienvenida | Explorar |
+|---|---|
+| ![Bienvenida](docs/capturas/welcome.jpg) | ![Explorar con un usuario elegido](docs/capturas/explorar.jpg) |
+| **Ficha** | **Cold start (progreso por etapas)** |
+| ![Ficha de una película](docs/capturas/ficha.jpg) | ![Progreso del arranque](docs/capturas/arranque.jpg) |
+
+<p align="center"><img src="docs/capturas/mobile-explorar.jpg" alt="Explorar en mobile" width="260"></p>
 
 ---
 
@@ -414,6 +433,7 @@ El código se desarrolló con **Claude Code** a partir de prompts numerados y ve
 ├── docs/
 │   ├── contratos.md        # colas, mensajes, system_state, auditoría y endpoints
 │   ├── evaluacion.md       # evaluación offline del recomendador
+│   ├── capturas/           # capturas de la interfaz para este README
 │   └── prompts/            # prompts de cada tarea
 ├── scripts/                # verify-*.sh y bench-*.sh
 └── services/

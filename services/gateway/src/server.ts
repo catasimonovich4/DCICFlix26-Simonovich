@@ -1,7 +1,7 @@
 import Fastify from 'fastify';
 import type { Db } from 'mongodb';
 import { auditRoutes } from './audit.js';
-import { catalogRoutes } from './catalog.js';
+import { catalogRoutes, loadUsers } from './catalog.js';
 import { config } from './config.js';
 import { logger } from './logger.js';
 import { isMongoUp } from './mongo.js';
@@ -22,7 +22,7 @@ interface ServerDeps {
 interface StatusResponse extends SystemState {
   mongo: boolean;
   rabbitmq: boolean;
-  counts: { movies: number | null; reviews: number | null };
+  counts: { movies: number | null; reviews: number | null; users: number | null };
 }
 
 export function buildServer(deps: ServerDeps) {
@@ -35,14 +35,15 @@ export function buildServer(deps: ServerDeps) {
     const db = deps.getDb();
     const rabbitmq = deps.isRabbitConnected();
     if (!db || !(await isMongoUp(db))) {
-      return { mongo: false, rabbitmq, counts: { movies: null, reviews: null }, ...UNKNOWN_STATE };
+      return { mongo: false, rabbitmq, counts: { movies: null, reviews: null, users: null }, ...UNKNOWN_STATE };
     }
-    const [movies, reviews, state] = await Promise.all([
+    const [movies, reviews, users, state] = await Promise.all([
       db.collection('movies').countDocuments(),
       db.collection('reviews').countDocuments(),
+      loadUsers(db),
       readSystemState(db),
     ]);
-    return { mongo: true, rabbitmq, counts: { movies, reviews }, ...state };
+    return { mongo: true, rabbitmq, counts: { movies, reviews, users: users.length }, ...state };
   });
 
   void app.register(catalogRoutes, { getDb: deps.getDb, movieSearch: deps.movieSearch });

@@ -1,26 +1,43 @@
 import { Link, Outlet } from 'react-router';
+import { Footer } from './components';
 import { Header } from './Header';
-import { PhaseBanner } from './PhaseBanner';
+import { StartupProgress } from './startup';
 import { useSystemStatus } from './system-status';
 
-/** Shell of the public pages: fixed header, phase banner and the routed page. */
-export function Layout() {
+export function GatewayError() {
   const { error } = useSystemStatus();
+  if (!error) return null;
+  return (
+    <p className="gateway-error" role="alert">
+      No se pudo contactar al gateway. Reintentando…
+    </p>
+  );
+}
+
+/** Shell of the browsing pages: header, cold start progress, the routed page and the credits. */
+export function Layout() {
   return (
     <>
       <Header />
-      <PhaseBanner />
-      {error && <p className="error error--bar">No se pudo contactar al gateway. Reintentando…</p>}
+      <GatewayError />
+      <StartupProgress />
       <Outlet />
+      <Footer />
     </>
   );
 }
 
 export function NotFound() {
   return (
-    <main className="page">
-      <h1>Página no encontrada</h1>
-      <Link to="/">Volver al inicio</Link>
+    <main className="page not-found">
+      <p className="not-found__code brand-heading" aria-hidden="true">
+        404
+      </p>
+      <h1 className="brand-heading">Página no encontrada</h1>
+      <p className="hint">La dirección no corresponde a ninguna sección de DCIC-Flix26.</p>
+      <Link to="/explorar" className="button">
+        Ir al catálogo
+      </Link>
     </main>
   );
 }

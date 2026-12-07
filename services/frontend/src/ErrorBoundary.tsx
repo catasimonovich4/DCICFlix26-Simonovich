@@ -33,14 +33,12 @@ class Boundary extends Component<BoundaryProps, BoundaryState> {
   render() {
     if (!this.state.error) return this.props.children;
     return (
-      <main className="page" role="alert">
-        <h1>Algo salió mal</h1>
+      <main className="page not-found" role="alert">
+        <h1 className="brand-heading">Algo salió mal</h1>
         <p className="hint">No pudimos mostrar esta página. Podés volver al inicio y seguir navegando.</p>
-        <p className="error-page__actions">
-          <Link to="/" className="button">
-            Volver al inicio
-          </Link>
-        </p>
+        <Link to="/" className="button">
+          Volver al inicio
+        </Link>
       </main>
     );
   }

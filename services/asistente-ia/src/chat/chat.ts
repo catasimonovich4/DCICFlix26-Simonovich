@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import type { Content, FunctionResponse } from '@google/genai';
 import { ObjectId, type Db } from 'mongodb';
-import { DEADLINE_MS, type ModelTurn, type ToolRequest } from '../gemini.js';
+import type { Provider } from '../fallback.js';
+import type { ModelTurn, ToolRequest } from '../gemini.js';
 import { logger } from '../logger.js';
 import { fromLlmError, UnavailableError } from '../unavailable.js';
 import { findMovies, runTool, toolDeclarations, type ChatContext, type ToolDeps } from './tools.js';
@@ -35,6 +36,7 @@ export interface ChatReply {
   reply: string;
   movies: MentionedMovie[];
   toolsUsed: string[];
+  provider: Provider;
 }
 
 /** The part of GeminiClient the chat uses; tests replace it. */
@@ -106,11 +108,11 @@ async function converse(model: ChatModel, request: ToolRequest, deadline: number
 /**
  * Answers the last user message. The model may ask for tools in up to MAX_TOOL_ROUNDS requests;
  * if it still wants more, one last request without tools makes it answer with what it has.
- * `onTool` is called with the name of each tool as it starts, for the UI's progress.
+ * `onTool` is called with the name of each tool as it starts, for the UI's progress. Every request
+ * must end by `deadline`.
  */
-export async function chat(deps: ChatDeps, request: ChatRequest, onTool: (name: string) => void): Promise<ChatReply> {
+export async function chat(deps: ChatDeps, request: ChatRequest, onTool: (name: string) => void, deadline: number): Promise<ChatReply> {
   const context: ChatContext = { userId: request.userId ?? null, movieId: request.movieId ?? null };
-  const deadline = Date.now() + DEADLINE_MS;
   const [instruction, tools] = await Promise.all([systemInstruction(deps.db, context), toolDeclarations(deps.catalog)]);
   const contents: Content[] = request.messages.map(({ role, content }) => ({
     role: role === 'user' ? 'user' : 'model',
@@ -146,6 +148,6 @@ export async function chat(deps: ChatDeps, request: ChatRequest, onTool: (name: 
 
   if (!text) throw new UnavailableError('llm_unavailable', 'El modelo no devolvió una respuesta. Probá reformular la pregunta.');
   const { reply, movies } = await resolveLinks(deps.db, text);
-  logger.info({ requests, toolsUsed, movies: movies.length, ...context }, 'Chat answered');
-  return { reply, movies, toolsUsed };
+  logger.info({ provider: 'gemini', requests, toolsUsed, movies: movies.length, ...context }, 'Chat answered');
+  return { reply, movies, toolsUsed, provider: 'gemini' };
 }

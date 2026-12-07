@@ -17,6 +17,7 @@ function server(chatModel: ChatModel | null, { mongo = true } = {}) {
     getDb: () => (mongo ? deps.db : null),
     client: null,
     chatModel,
+    local: null,
     catalog: deps.catalog,
     recommender: deps.recommender,
     model: 'test-model',
@@ -49,6 +50,7 @@ describe('POST /chat', () => {
         reply: `Mirá [[movie:${ids.inception}|Inception]].`,
         movies: [{ id: ids.inception, title: 'Inception', year: 2010, poster: 'https://img/Inception.jpg' }],
         toolsUsed: ['search_movies'],
+        provider: 'gemini',
       },
     ]);
   });

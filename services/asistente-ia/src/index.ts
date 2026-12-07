@@ -3,13 +3,18 @@ import { config } from './config.js';
 import { GeminiClient } from './gemini.js';
 import { logger } from './logger.js';
 import { connectMongo, type MongoHandle } from './mongo.js';
+import { OllamaClient } from './ollama.js';
 import { httpRecommender } from './recommender.js';
 import { buildServer } from './server.js';
 import { ensureIndexes, purgeUntranslated } from './translate.js';
 
 let mongo: MongoHandle | null = null;
 const client = config.llmApiKey ? new GeminiClient(config.llmApiKey, config.llmModel, config.llmMinIntervalMs) : null;
-if (!client) logger.warn('LLM_API_KEY not set: only cached translations will be served and the chat is off');
+const local = config.llmFallback === 'ollama' ? new OllamaClient(config.ollamaUrl, config.ollamaModel) : null;
+logger.info(
+  { gemini: client ? config.llmModel : null, fallback: local ? `ollama:${config.ollamaModel}` : null },
+  client ? 'LLM_API_KEY set: Gemini is the main provider' : 'LLM_API_KEY not set: Gemini is off',
+);
 
 const getDb = () => mongo?.db ?? null;
 // /chat answers 503 before using it while Mongo is not connected.
@@ -18,6 +23,7 @@ const app = buildServer({
   getDb,
   client,
   chatModel: client,
+  local,
   catalog,
   recommender: httpRecommender(config.recommenderUrl),
   model: config.llmModel,

@@ -60,7 +60,7 @@ def run(settings: Settings, runtime: Runtime) -> None:
                 if model:
                     logger.info("Model loaded from volume, no training needed", extra={"modelVersion": model.version})
                 else:
-                    logger.info("No model for the current cleaning run, training")
+                    logger.info("No model of the current format for the current cleaning run, training")
                     system_state.mark_training(db)
                     model = model_store.train(db, settings, finished_at)
                 system_state.mark_ready(db, model)

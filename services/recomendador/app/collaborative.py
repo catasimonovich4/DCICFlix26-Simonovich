@@ -25,6 +25,8 @@ class Collaborative:
     # estimate falls back to the biases only (global mean + user bias).
     item_bias: np.ndarray
     item_factors: np.ndarray
+    # True for the movies with at least one trainable review: the only ones the SVD knows.
+    reviewed: np.ndarray
     users: dict[str, UserFactors]
 
     def scores(self, user_id: str) -> np.ndarray:
@@ -51,11 +53,13 @@ def from_svd(svd: SVD, catalog_index: dict[str, int]) -> Collaborative:
     trainset = svd.trainset
     item_bias = np.zeros(len(catalog_index))
     item_factors = np.zeros((len(catalog_index), svd.n_factors))
+    reviewed = np.zeros(len(catalog_index), dtype=bool)
     for inner in trainset.all_items():
         row = catalog_index.get(trainset.to_raw_iid(inner))
         if row is not None:
             item_bias[row] = svd.bi[inner]
             item_factors[row] = svd.qi[inner]
+            reviewed[row] = True
     users = {
         trainset.to_raw_uid(inner): UserFactors(bias=float(svd.bu[inner]), factors=svd.pu[inner])
         for inner in trainset.all_users()
@@ -65,5 +69,6 @@ def from_svd(svd: SVD, catalog_index: dict[str, int]) -> Collaborative:
         global_mean=float(trainset.global_mean),
         item_bias=item_bias,
         item_factors=item_factors,
+        reviewed=reviewed,
         users=users,
     )

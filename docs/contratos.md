@@ -15,7 +15,7 @@ El agente de limpieza y el recomendador **no usan RabbitMQ**: se coordinan solo 
 
 - **Cold start:** no hay documento → el agente limpia (`curando` → `indexando`) → el recomendador, que consultaba `system_state` periódicamente, entrena y marca `listo`.
 - **Warm start:** el documento ya dice `cleaning.status: "terminado"` → el agente termina sin hacer nada y el recomendador carga el modelo del volumen `recomendador_data` sin entrenar. La fase es `listo` desde el principio. Si el paso del LLM había quedado `omitido` o `fallido` y ahora hay clave, el agente corre **solo** ese paso, sin cambiar la fase (ver [Pasos de la limpieza](#pasos-de-la-limpieza-y-corridas-posteriores)).
-- **Modelo perdido:** `cleaning.status: "terminado"` pero no hay modelo en el volumen (o el modelo corresponde a otra limpieza) → el recomendador reentrena; la limpieza no se vuelve a correr.
+- **Modelo perdido:** `cleaning.status: "terminado"` pero no hay modelo en el volumen (o el modelo corresponde a otra limpieza, o es de un formato anterior) → el recomendador reentrena; la limpieza no se vuelve a correr.
 - **Con el sistema `listo`:** el recomendador revisa cada `REFRESH_INTERVAL_S` si hay reseñas nuevas o una limpieza posterior y se actualiza en segundo plano, sin cambiar la fase (ver [Actualización en segundo plano](#actualización-en-segundo-plano)).
 
 ## Mongo — colección `system_state`
@@ -78,7 +78,9 @@ Instante hasta el que las reseñas nuevas ya están reflejadas en las recomendac
 
 ### Modelo en disco
 
-El recomendador guarda el modelo en el volumen `recomendador_data`, en `model.joblib` (escrito en un archivo temporal y renombrado, así nunca queda a medio escribir). Contiene el vectorizador TF-IDF, la matriz TF-IDF, los similares de cada película, el top 20 de cada usuario, el modelo SVD de Surprise y los metadatos: `modelVersion`, `trainedAt`, `dataWatermark`, `cleaningFinishedAt` y `reviewCount`.
+El recomendador guarda el modelo en el volumen `recomendador_data`, en `model.joblib` (escrito en un archivo temporal y renombrado, así nunca queda a medio escribir). Contiene el vectorizador TF-IDF, la matriz TF-IDF, los directores, el reparto y la clave de saga de cada película, los similares de cada película, el top 20 de cada usuario, el modelo SVD de Surprise y los metadatos: `format`, `modelVersion`, `trainedAt`, `dataWatermark`, `cleaningFinishedAt` y `reviewCount`.
+
+`format` es la versión del formato del modelo (hoy `2`: tops con MMR, motivos por componente y similares con tope por saga o director). Un modelo de otro formato no se carga: el recomendador reentrena al arrancar, sin volver a correr la limpieza.
 
 `cleaningFinishedAt` es el `cleaning.finishedAt` de la limpieza con la que entrenó: si al arrancar no coincide con el de `system_state` (por ejemplo, se borró solo el volumen de Mongo), el modelo se considera desactualizado y se reentrena. Con el modelo en `model.joblib` intacto, el arranque solo lo carga (warm start).
 
@@ -273,7 +275,20 @@ Base: `http://recomendador:8000`. Solo lo llama el gateway.
 Los dos responden `503 {"detail": "..."}` mientras no hay modelo cargado y `422` si `limit` es inválido. Son búsquedas en memoria: no calculan nada en la petición.
 
 - `score`: en las recomendaciones, `α·svd + β·contenido + γ·calidad` con cada componente normalizado a [0, 1] entre los candidatos del usuario; en los similares, `w_sim·coseno + w_q·WR_normalizado`. Pesos en `docker-compose.yml`.
-- `reason`: `{"type": "porque_te_gusto", "movieId": "..."}` (la película que el usuario puntuó alto más parecida a la recomendada) o `{"type": "popular"}` (ninguna se parece lo suficiente, o el usuario no tiene reseñas y recibe el top por WR).
+- **Orden de las recomendaciones:** no es el de `score`. Los 100 mejores candidatos por `score` se reordenan con **MMR** (Maximal Marginal Relevance): en cada paso entra el que maximiza `λ·score − (1−λ)·máx_coseno_TF-IDF` con lo ya elegido (`MMR_LAMBDA`, default 0,7; con 1 no se reordena). La lista arranca "sembrada" con el top 10 global por WR, como si ya lo contuviera: esas películas quedan para la fila "Mejor valoradas" y lo que se les parece paga la penalización (detalle y medición en [`docs/evaluacion.md`](evaluacion.md)). El usuario sin reseñas recibe el top por WR reordenado con MMR, sin siembra.
+- **Similares:** el top 20 por `score` entre los 100 vecinos más cercanos, con como máximo `SIMILAR_MAX_PER_GROUP` (default 3) películas de una misma saga o de un mismo director. La saga sale del título (hasta el subtítulo y sin número de secuela: *The Godfather: Part II* → `the godfather`); es una heurística, el dataset no trae sagas.
+- `reason` (solo en las recomendaciones): se elige al precalcular, según qué componente subió más a la película por encima de la media de los candidatos del usuario (`α·svd`, `β·contenido` o `γ·calidad`) y qué comparte con las películas que el usuario puntuó alto. "Referencia" es una película que puntuó 4–5 (o, si no tiene, a partir de su propia media) con coseno ≥ 0,1 con la recomendada.
+
+  | `type` | Campos extra | Cuándo |
+  |---|---|---|
+  | `gustos_parecidos` | — | Domina el SVD |
+  | `mismo_director` | `movieId`, `director` | Domina el contenido y una referencia comparte director (la más parecida que lo comparta) |
+  | `mismo_actor` | `movieId`, `actor` | Domina el contenido, ninguna referencia comparte director y una comparte actor |
+  | `porque_te_gusto` | `movieId` | Domina el contenido y la referencia más parecida no comparte director ni actor |
+  | `joya_poco_vista` | `movieId` | La película no tiene reseñas válidas (el SVD no la conoce), el contenido aporta más que la calidad y hay referencia |
+  | `popular` | — | Domina la calidad, no hay referencia, o el usuario no tiene reseñas |
+
+  `movieId` es la referencia. El gateway le agrega su `title` (`null` si ya no existe).
 
 ## Mongo — caché de traducciones (`translations`)
 

@@ -296,21 +296,37 @@ Con un tercio del catálogo sin una sola reseña, el filtrado colaborativo no al
 | **Calidad (WR de IMDb)** | `WR = v/(v+m)·R + m/(v+m)·C`, con `C` = nota media y `m` = percentil 80 de votos. Normalizado a [0, 1] |
 | **Colaborativo (SVD de Surprise)** | `n_factors=50`, `n_epochs=20`, `reg_all=0.05`, sobre las reseñas de usuarios identificados (incluye las imputadas) |
 
-**Películas similares** (ficha): los 100 vecinos más cercanos por coseno, reordenados con `0,85·coseno + 0,15·WR`, y se guardan los 20 primeros. El reordenamiento se hace solo entre vecinos, así una película muy bien puntuada pero sin relación no le gana a un parecido real.
+**Películas similares** (ficha): los 100 vecinos más cercanos por coseno, reordenados con `0,85·coseno + 0,15·WR`, y se guardan los 20 primeros. El reordenamiento se hace solo entre vecinos, así una película muy bien puntuada pero sin relación no le gana a un parecido real. Entre los similares hay como máximo **3 películas de una misma saga o de un mismo director** (`SIMILAR_MAX_PER_GROUP`). La saga sale del título, hasta el subtítulo y sin número de secuela (*Rocky III* → `rocky`), porque el dataset no la trae. *Rocky* pasa de mostrar sus cinco secuelas a tres, más *Grudge Match*, *Cinderella Man* y *The Hustler*.
 
 **Recomendadas para vos** (inicio):
 1. **Candidatos:** la unión del top 200 del SVD, el top 200 por similitud al perfil del usuario (vector TF-IDF medio de sus películas con 4–5 estrellas) y el top 50 por WR, excluyendo lo que ya reseñó.
 2. **Puntaje:** `0,5·SVD + 0,35·contenido + 0,15·calidad`, cada componente normalizado entre los candidatos. Los pesos son configurables en `docker-compose.yml`.
-3. **Motivo:** "Porque te gustó *X*" (la película que puntuó alto más parecida, con coseno ≥ 0,1) o "Popular". Un usuario sin reseñas recibe el top por WR.
+3. **Diversidad (MMR):** los 100 mejores candidatos se reordenan con *Maximal Marginal Relevance*. En cada paso entra el que maximiza `λ·puntaje − (1−λ)·máx_similitud_TF-IDF` con lo ya elegido (`MMR_LAMBDA = 0,7`). La lista arranca **sembrada** con el top 10 global por WR, como si ya lo tuviera: esas películas quedan para la fila "Mejor valoradas", que está debajo en la misma pantalla. Sin la siembra, MMR favorece los éxitos globales, porque no se parecen a nada de lo que le gusta al usuario (ver la evaluación).
+4. **Motivo:** se elige al precalcular, según qué componente subió más a la película por encima de los demás candidatos y qué comparte con las películas que el usuario puntuó alto. Se muestra como chip en el héroe y en las tarjetas, con el detalle en un tooltip:
+
+   | Motivo | Cuándo |
+   |---|---|
+   | "Popular entre usuarios con gustos parecidos" | Domina el SVD |
+   | "Del mismo director que *X*" | Domina el contenido y una película que le gustó comparte director |
+   | "Con *Actor* (también en *X*)" | Domina el contenido y comparte un actor |
+   | "Porque te gustó *X*" | Domina el contenido, sin director ni actor en común |
+   | "Joya poco vista" | Nadie la reseñó (el SVD no la conoce) y llegó por contenido |
+   | "Popular entre todos" | Domina la calidad, o el usuario no tiene reseñas y recibe el top por WR |
+
+   Formato del campo `reason` en [`docs/contratos.md`](docs/contratos.md#http--recomendador-interno-red_back).
+
+| Héroe con el motivo | Fila "Recomendadas para vos" |
+|---|---|
+| ![Héroe con el motivo "Con Clint Eastwood (también en Unforgiven)"](docs/capturas/motivos-heroe.jpg) | ![Tarjetas con los seis tipos de motivo](docs/capturas/motivos-recomendadas.jpg) |
 
 ### Baja latencia
 
-Todo se calcula al entrenar (~30 s): los similares de cada película y el top 20 de cada usuario. Cada petición es una búsqueda en un diccionario en memoria. El gateway completa los ítems con **una** consulta `$in` a Mongo. Medido con `scripts/bench-recs.sh` (200 consultas por endpoint, a través de Nginx y el gateway):
+Todo se calcula al entrenar (~50 s): los similares de cada película y el top 20 de cada usuario, ya reordenado y con su motivo. Cada petición es una búsqueda en un diccionario en memoria. El gateway completa los ítems con **una** consulta `$in` a Mongo. Medido con `scripts/bench-recs.sh` (200 consultas por endpoint, a través de Nginx y el gateway):
 
 | Endpoint | p50 | p95 |
 |---|---:|---:|
-| `GET /api/recommendations/user/:id` | 15,1 ms | 22,0 ms |
-| `GET /api/movies/:id/similar` | 13,5 ms | 18,5 ms |
+| `GET /api/recommendations/user/:id` | 13,4 ms | 21,8 ms |
+| `GET /api/movies/:id/similar` | 12,8 ms | 19,7 ms |
 
 ### Actualización y persistencia
 
@@ -319,33 +335,41 @@ Todo se calcula al entrenar (~30 s): los similares de cada película y el top 20
 | Reseñas con `createdAt` posterior al `dataWatermark` | Recalcula en el momento el top de cada usuario afectado y avanza el watermark |
 | 50 o más reseñas nuevas desde el entrenamiento, o un `cleaning.finishedAt` nuevo | Reentrena en otro hilo, sigue sirviendo el modelo anterior y lo reemplaza de una sola vez |
 
-El modelo se guarda en el volumen `recomendador_data` (`model.joblib`, escrito en un archivo temporal y renombrado), junto con el `cleaning.finishedAt` con el que se entrenó. En el warm start solo se carga.
+El modelo se guarda en el volumen `recomendador_data` (`model.joblib`, escrito en un archivo temporal y renombrado), junto con el `cleaning.finishedAt` con el que se entrenó y la versión de su formato. En el warm start solo se carga. Si el formato cambió (por ejemplo, al actualizar el código del recomendador), reentrena al arrancar sin volver a correr la limpieza.
 
 ### Evaluación offline
 
-`docker compose exec recomendador python evaluate.py` entrena con el 80% de las reseñas de cada usuario y evalúa con el 20% restante. Detalle en [`docs/evaluacion.md`](docs/evaluacion.md).
+`docker compose exec recomendador python evaluate.py` entrena con el 80% de las reseñas de cada usuario y evalúa con el 20% restante. Además de la precisión, mide **cobertura** del catálogo, porcentaje de películas **sin reseñas** recomendadas, **diversidad** dentro de cada lista, **novedad** y **personalización** (cuánto difieren los tops entre usuarios). Definiciones y detalle en [`docs/evaluacion.md`](docs/evaluacion.md).
 
 | Modelo | RMSE |
 |---|---:|
-| Baseline (media + sesgos) | 0,8090 |
-| SVD | 0,8103 |
+| Baseline (media + sesgos) | 0,8099 |
+| SVD | 0,8097 |
 
-| Estrategia | precision@10 | recall@10 |
-|---|---:|---:|
-| Popularidad (WR) | 0,0017 | 0,0060 |
-| Solo SVD | 0,0016 | 0,0043 |
-| Solo contenido | 0,0003 | 0,0009 |
-| **Híbrido** | 0,0015 | 0,0038 |
+| Estrategia | precision@10 | Cobertura | Sin reseñas | Diversidad | Novedad | Personalización |
+|---|---:|---:|---:|---:|---:|---:|
+| Popularidad (WR) | 0,0018 | 0,1% | 0,0% | 0,974 | 6,72 | 0,019 |
+| Solo SVD | 0,0020 | 0,9% | 0,0% | 0,983 | 6,68 | 0,480 |
+| Solo contenido | 0,0002 | 17,2% | 37,8% | 0,871 | 9,60 | 0,962 |
+| Híbrido | 0,0019 | 4,1% | 0,2% | 0,953 | 6,73 | 0,708 |
+| Híbrido + MMR sin siembra | 0,0021 | 3,9% | 0,1% | 0,970 | 6,70 | 0,648 |
+| **Híbrido + MMR (el servicio)** | 0,0020 | 4,6% | 0,2% | 0,955 | 6,71 | **0,896** |
 
 **Interpretación.** En este dataset sintético, la nota depende de la calidad de la película y no de los gustos de cada usuario. Por eso:
-- el SVD no mejora al baseline: los sesgos por película ya capturan todo;
-- la popularidad compite con cualquier personalización;
-- la precisión es baja en todas las estrategias: unas 6 reseñas de prueba por usuario repartidas entre 19 mil películas.
+- el SVD no mejora al baseline: los sesgos por película ya capturan todo, y "Solo SVD" termina siendo otra forma de popularidad;
+- **la precisión no distingue entre estrategias**: las diferencias (0,0018 a 0,0021) son ruido, con unas 6 reseñas de prueba por usuario repartidas entre 19 mil películas;
+- la popularidad está a la par en precisión, pero **recomienda lo mismo a todos** (personalización 0,019) y cubre el 0,1% del catálogo.
 
-**El híbrido se justifica igual**, por tres razones:
-- **Cobertura:** el contenido recomienda y encuentra similares para el 36% de las películas que no tienen reseñas.
-- **Explicabilidad:** cada recomendación dice por qué se eligió.
-- **Usuarios reales:** con gustos individuales, el componente colaborativo aporta lo que hoy no puede. Los pesos se ajustan sin tocar el código, y `evaluate.py` permite medirlo.
+**Dónde aporta el híbrido con MMR:**
+- **Personalización 0,896:** dos usuarios comparten en promedio una película de su top 10. Antes de MMR, 1.882 de los 2.000 usuarios tenían *Band of Brothers* en su top 10; ahora, ninguno.
+- **Cobertura:** 883 películas distintas en los tops del servicio, contra 752 antes de MMR y 10 de la popularidad.
+- **Sin sagas repetidas:** los usuarios con dos películas de una misma saga en su top 10 bajan de 1.204 (*The Godfather* y *The Godfather: Part II*) a 35.
+- **Explicabilidad:** cada recomendación dice por qué está, con seis tipos de motivo.
+
+**Lo que no mejora, contado igual:**
+- La diversidad dentro de cada lista sube poco (0,953 → 0,955): en TF-IDF casi todos los pares ya son poco parecidos. MMR sin siembra la sube más (0,970), pero empeora la personalización.
+- Las películas sin reseñas siguen casi afuera (0,2% de lo recomendado): el SVD y la calidad dominan el puntaje. Solo el contenido llega a ellas, con precisión casi nula. En la interfaz aparecen como "Joya poco vista".
+- El 69% de los motivos es "gustos parecidos", porque el SVD es el componente con más peso.
 
 **Trabajo futuro:** un modelo basado en grafos, como PageRank personalizado sobre un grafo de conocimiento (usuario–película–director–actor–género), o LightGCN. Los dos aprovechan las relaciones de contenido y de interacción a la vez.
 
@@ -436,7 +460,7 @@ Con el stack levantado (`docker compose up`), salvo `test-all.sh`, que solo nece
 | [`scripts/verify-clean.sh`](scripts/verify-clean.sh) | Cero anomalías después de la limpieza: tipos, rangos, huérfanas, votos duplicados, anónimas e índice único parcial | `bash scripts/verify-clean.sh` |
 | [`scripts/bench-recs.sh`](scripts/bench-recs.sh) | p50 y p95 de recomendaciones y similares (200 consultas por endpoint); falla si p95 ≥ 100 ms | `bash scripts/bench-recs.sh` |
 | [`scripts/bench-search.sh`](scripts/bench-search.sh) | p50 y p95 de 50 búsquedas variadas; falla si p95 ≥ 300 ms | `bash scripts/bench-search.sh` |
-| [`services/recomendador/evaluate.py`](services/recomendador/evaluate.py) | RMSE, precision@10 y recall@10 del híbrido frente a sus componentes y a la popularidad | `docker compose exec recomendador python evaluate.py` |
+| [`services/recomendador/evaluate.py`](services/recomendador/evaluate.py) | RMSE, precision@10, recall@10, cobertura, películas sin reseñas, diversidad, novedad y personalización del híbrido (con y sin MMR) frente a sus componentes y a la popularidad | `docker compose exec recomendador python evaluate.py` |
 
 ### Tests automatizados
 
@@ -445,9 +469,9 @@ Con el stack levantado (`docker compose up`), salvo `test-all.sh`, que solo nece
 | Servicio | Herramienta | Tests | Qué cubren |
 |---|---|---:|---|
 | `agente-limpieza` | Vitest (+ `tsc` estricto sobre los tests) | 113 | Cada regla con valores reales del dataset: años (`"1981è"`, `"circa 1934"`, negativos), duraciones (`"100 min"`, `"1h 15m"`, negativas), géneros con `,` `/` `\|`, IMDb (`"1,109,724"`, fuera de rango), fechas (`DD/MM/YYYY`, ISO, timestamp, `"yesterday"`), comentarios basura frente a cortos legítimos, usuarios anónimos y votos duplicados. Clave de deduplicación, incluidos los pares que **no** se fusionan, y elección del título. Validación de la respuesta del LLM (JSON inválido, ids ajenos, notas fuera de rango), reintento de los ítems faltantes, cero solicitudes sin reseñas pendientes, y manejo de 429 por minuto, cupo diario agotado y clave inválida |
-| `gateway` | Vitest | 21 | `POST /api/reviews`: 202, cada causa de 400 y los 503 (fase no `listo`, broker sin conectar o sin confirmar). Búsqueda: orden por relevancia (título, personas, género o año; votos dentro de cada nivel), motivo del resultado, filtro por género, caracteres de expresiones regulares como texto literal y paginado |
+| `gateway` | Vitest | 28 | `POST /api/reviews`: 202, cada causa de 400 y los 503 (fase no `listo`, broker sin conectar o sin confirmar). Búsqueda: orden por relevancia (título, personas, género o año; votos dentro de cada nivel), motivo del resultado, filtro por género, caracteres de expresiones regulares como texto literal y paginado. Recomendaciones: el título de la película de referencia en cada tipo de motivo que la tiene, `null` si ya no existe |
 | `ingesta-worker` | Vitest | 21 | Validación del mensaje `review.nueva`, ACK de los válidos y envío a la DLQ (sin reencolar) de los inválidos y de los de películas inexistentes. Construcción del upsert por `{movie_id, user_id}` con `createdAt` |
-| `recomendador` | pytest | 11 | Fórmula WR de IMDb, normalización min-max, el score como suma ponderada de las tres partes y el peso de cada una, el motivo (`porque_te_gusto` / `popular`), la exclusión de las películas ya vistas, el fallback por popularidad para un usuario sin reseñas y un SVD entrenado sobre un dataset mínimo armado en el test |
+| `recomendador` | pytest | 33 | Fórmula WR de IMDb, normalización min-max, el score como suma ponderada de las tres partes y el peso de cada una, la exclusión de las películas ya vistas, el fallback por popularidad para un usuario sin reseñas y un SVD entrenado sobre un dataset mínimo armado en el test. MMR: con λ = 1 no cambia el orden, con λ menor baja la similitud dentro de la lista, y la siembra penaliza sin devolverse. Clave de saga y tope por saga o director en los similares. Elección de cada tipo de motivo |
 
 ---
 

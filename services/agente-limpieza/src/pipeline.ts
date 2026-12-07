@@ -19,7 +19,7 @@ import { removeOrphanReviews } from './rules/reviews/orphans.js';
 import { ratingNormalized } from './rules/reviews/rating-normalized.js';
 import { ratingOutOfRange } from './rules/reviews/rating-out-of-range.js';
 import type { FieldRule, MovieDoc, ReviewDoc } from './rules/types.js';
-import { markStep } from './system-state.js';
+import { clearProgress, markProgress, markStep } from './system-state.js';
 
 /** completa: first cleaning; solo_llm: only the pending LLM step; forzada: CLEANING_FORCE re-run. */
 export type RunMode = 'completa' | 'solo_llm' | 'forzada';
@@ -44,6 +44,7 @@ class Run {
 
   /** Times a step, writes its audit records and logs the outcome. */
   async step<T extends { changes: number }>(name: string, fn: () => Promise<T>): Promise<T> {
+    await markProgress(this.db, { step: name, current: null, total: null });
     const start = performance.now();
     const result = await fn();
     await this.audit.flush();
@@ -85,7 +86,10 @@ async function runRules(run: Run): Promise<void> {
 }
 
 async function runLlm(run: Run, client: GeminiClient | null): Promise<LlmStepStatus> {
-  const { status } = await run.step('imputacion_llm', () => imputeRatings(run.db, run.audit, client, config.llmBatchSize));
+  const step = 'imputacion_llm';
+  const { status } = await run.step(step, () =>
+    imputeRatings(run.db, run.audit, client, config.llmBatchSize, (current, total) => markProgress(run.db, { step, current, total })),
+  );
   return status;
 }
 
@@ -170,6 +174,7 @@ export async function runCleaning(db: Db, mode: RunMode): Promise<number> {
 
   await createFinalIndexes(db);
   await saveSummary(run, mode, llm, before);
+  await clearProgress(db);
   logger.info({ mode, llm, changes: run.changes, durationMs: Date.now() - run.startedAt.getTime() }, 'Cleaning run summary');
   return run.changes;
 }

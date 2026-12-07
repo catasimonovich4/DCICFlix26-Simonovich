@@ -1,0 +1,229 @@
+/* /audit: same cards and type as the rest of the app, tables built for reading. */
+.audit {
+  display: grid;
+  gap: 20px;
+  align-content: start;
+}
+
+.audit__eyebrow {
+  margin: 0;
+  color: var(--accent);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.audit__title {
+  margin-top: -12px;
+  font-size: clamp(1.8rem, 1.3rem + 2vw, 2.8rem);
+}
+
+.audit h2 {
+  margin-top: 20px;
+}
+
+.counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+  margin: 0;
+}
+
+.stat {
+  padding: 20px 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background:
+    var(--circuit) right -50px top -50px / 180px no-repeat,
+    var(--surface);
+}
+
+.stat dt {
+  color: var(--text-2);
+  font-size: 0.85rem;
+}
+
+.stat dd {
+  margin: 6px 0 0;
+  font-family: var(--font-brand);
+  font-size: 1.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat__arrow {
+  color: var(--accent);
+}
+
+.rule-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rule-card {
+  display: grid;
+  gap: 4px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  transition: border-color 0.2s var(--ease);
+}
+
+.rule-card:hover {
+  border-color: rgb(76 123 234 / 45%);
+}
+
+.rule-card__total {
+  font-family: var(--font-brand);
+  font-size: 1.6rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.rule-card__label {
+  font-size: 0.9rem;
+}
+
+.rule-card__id {
+  color: var(--text-2);
+  font-size: 0.75rem;
+}
+
+.run {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.run summary {
+  padding: 14px 18px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.run summary:hover {
+  background: var(--surface-2);
+}
+
+.run[open] summary {
+  border-bottom: 1px solid var(--border);
+}
+
+.run .table {
+  margin: 0;
+}
+
+.table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.table th,
+.table td {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.table th {
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.table code {
+  color: #c7d6fb;
+  font-size: 0.82rem;
+}
+
+.record-row {
+  cursor: pointer;
+  transition: background-color 0.15s var(--ease);
+}
+
+.record-row:hover,
+.record-row:focus-visible,
+.record-row[aria-expanded='true'] {
+  background: var(--accent-soft);
+  outline: none;
+}
+
+.record-detail {
+  display: grid;
+  gap: 10px;
+}
+
+.record-detail p {
+  margin: 0;
+}
+
+.record-detail__diff {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.record-detail h3 {
+  margin-bottom: 6px;
+  color: var(--text-2);
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.record-detail pre {
+  margin: 0;
+  padding: 12px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 16px;
+  margin: 14px 0 16px;
+}
+
+.filters label {
+  display: grid;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 0.82rem;
+}
+
+.filters .hint {
+  margin-left: auto;
+}

@@ -1,0 +1,483 @@
+/* Ficha: hero with the blurred poster, people, rating card, reviews and similar movies. */
+.movie-hero {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.movie-hero__backdrop {
+  position: absolute;
+  inset: -60px;
+  z-index: -2;
+}
+
+.movie-hero__backdrop-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  object-fit: cover;
+  filter: blur(40px) saturate(1.3) brightness(0.7);
+  transform: scale(1.1);
+}
+
+.movie-hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(90deg, rgb(14 14 18 / 94%) 0%, rgb(14 14 18 / 70%) 60%, rgb(14 14 18 / 45%) 100%),
+    linear-gradient(0deg, var(--bg) 0%, transparent 45%),
+    var(--circuit) right 8% top 30% / 240px;
+}
+
+.movie-hero__inner {
+  display: grid;
+  grid-template-columns: minmax(200px, 320px) minmax(0, 1fr);
+  gap: clamp(24px, 4vw, 56px);
+  align-items: start;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: calc(var(--header-h) + 40px) var(--gutter) 48px;
+}
+
+.movie-hero__poster {
+  border-radius: 16px;
+  box-shadow: 0 24px 60px rgb(0 0 0 / 65%), 0 0 0 1px var(--border-strong);
+}
+
+.movie-hero__info {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  justify-items: start;
+}
+
+.movie-hero__title {
+  font-size: clamp(2rem, 1.3rem + 2.8vw, 3.8rem);
+  line-height: 1.05;
+  text-wrap: balance;
+}
+
+.movie-hero__title-skeleton {
+  width: 70%;
+  height: 56px;
+}
+
+.movie-hero__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.movie-hero__rating {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+
+.movie-hero__imdb {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--amber);
+  color: #111;
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.movie-hero__plot {
+  display: grid;
+  gap: 10px;
+  max-width: 72ch;
+}
+
+.movie-hero__plot p {
+  margin: 0;
+  color: #e4e4e7;
+  font-size: 1.02rem;
+  line-height: 1.65;
+}
+
+.movie-hero__cta {
+  margin-top: 4px;
+}
+
+/* Translation pill */
+.translate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.translate__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: rgb(23 23 29 / 80%);
+  color: var(--text-2);
+  font-size: 0.85rem;
+}
+
+.translate__pill:focus-within {
+  border-color: var(--accent);
+}
+
+.translate__pill select {
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.translate__pill select:focus {
+  box-shadow: none;
+}
+
+.translate__pill select option {
+  background: var(--surface);
+}
+
+.translation-notice {
+  color: var(--text-2);
+  font-size: 0.82rem;
+}
+
+.translation-notice--loading {
+  color: var(--accent);
+}
+
+.translation-notice--loading::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border: 2px solid currentcolor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -1px;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.translated {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.movie__body > .people {
+  margin-top: 8px;
+}
+
+/* People */
+.people__list {
+  display: flex;
+  gap: 18px;
+  margin: 16px calc(var(--gutter) * -1) 0;
+  padding: 6px var(--gutter) 12px;
+  overflow-x: auto;
+  list-style: none;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+
+.people__list::-webkit-scrollbar {
+  display: none;
+}
+
+.person {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 96px;
+  color: var(--text);
+  text-align: center;
+  scroll-snap-align: start;
+}
+
+.person:hover {
+  text-decoration: none;
+}
+
+.person .avatar {
+  background: linear-gradient(145deg, #2a2a34, #1f1f27);
+  border: 2px solid var(--border-strong);
+  color: var(--text-2);
+  transition:
+    border-color 0.2s var(--ease),
+    transform 0.2s var(--ease);
+}
+
+.person:hover .avatar,
+.person:focus-visible .avatar {
+  border-color: var(--accent);
+  transform: translateY(-3px);
+}
+
+.person--director .avatar {
+  background: linear-gradient(145deg, var(--accent), var(--accent-institutional));
+  border-color: rgb(76 123 234 / 70%);
+  color: #fff;
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+.person__name {
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.person__role {
+  color: var(--text-2);
+  font-size: 0.72rem;
+}
+
+.person--director .person__role {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Rating + reviews */
+.movie__columns {
+  display: grid;
+  grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
+  gap: 32px;
+  align-items: start;
+  margin-top: 40px;
+}
+
+.rate {
+  position: sticky;
+  top: calc(var(--header-h) + 16px);
+  display: grid;
+  gap: 14px;
+  scroll-margin-top: calc(var(--header-h) + 16px);
+}
+
+.rate__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rate fieldset {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.rate--disabled fieldset {
+  opacity: 0.45;
+}
+
+.rate__locked {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-size: 0.88rem;
+}
+
+.rate__stars-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.rate__stars {
+  display: flex;
+  gap: 2px;
+}
+
+.rate__star {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: #3f3f46;
+  font-size: 2.4rem;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    color 0.15s var(--ease),
+    transform 0.15s var(--ease);
+}
+
+.rate__star--on {
+  color: var(--amber);
+  text-shadow: 0 0 18px rgb(245 184 61 / 45%);
+}
+
+.rate__star:hover:not(:disabled) {
+  transform: scale(1.15);
+}
+
+.rate__star:disabled {
+  cursor: not-allowed;
+}
+
+.rate__label {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.rate textarea {
+  resize: vertical;
+}
+
+.rate__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rate .success,
+.rate .error {
+  margin: 0;
+}
+
+.reviews__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.reviews__list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review {
+  display: flex;
+  gap: 16px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  transition: border-color 0.2s var(--ease);
+}
+
+.review:hover {
+  border-color: var(--border-strong);
+}
+
+.review .avatar--md {
+  width: 44px;
+  height: 44px;
+  font-size: 0.85rem;
+}
+
+.review__body {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+}
+
+.review__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.review__tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.review p {
+  margin: 4px 0 0;
+  color: #d4d4d8;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.review__skeleton {
+  width: 100%;
+  height: 72px;
+}
+
+@media (max-width: 960px) {
+  .movie__columns {
+    grid-template-columns: 1fr;
+  }
+
+  .rate {
+    position: static;
+  }
+}
+
+@media (max-width: 640px) {
+  .movie-hero__inner {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    padding-top: calc(var(--header-h) + 20px);
+    text-align: center;
+  }
+
+  .movie-hero__poster {
+    width: 58%;
+    max-width: 240px;
+  }
+
+  .movie-hero__info {
+    justify-items: center;
+  }
+
+  .movie-hero__chips,
+  .movie-hero__rating,
+  .translate {
+    justify-content: center;
+  }
+
+  .movie-hero__plot {
+    text-align: left;
+  }
+
+  .movie-hero__cta {
+    width: 100%;
+  }
+
+  .rate__star {
+    font-size: 2.1rem;
+  }
+
+  .review {
+    gap: 12px;
+    padding: 14px;
+  }
+}

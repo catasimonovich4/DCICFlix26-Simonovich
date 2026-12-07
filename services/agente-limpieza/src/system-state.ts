@@ -5,11 +5,19 @@ import type { LlmStepStatus } from './llm/impute-ratings.js';
 export type RulesStepStatus = 'pendiente' | 'en_progreso' | 'terminado';
 export type LlmStepState = 'pendiente' | 'en_progreso' | LlmStepStatus;
 
+/** Step of the running cleaning; current/total count LLM batches and are null for the rule steps. */
+export interface CleaningProgress {
+  step: string;
+  current: number | null;
+  total: number | null;
+}
+
 export interface CleaningState {
   status: 'en_progreso' | 'terminado';
   startedAt?: Date;
   finishedAt?: Date;
   steps?: { rules?: RulesStepStatus; llm?: LlmStepState };
+  progress?: CleaningProgress;
 }
 
 interface SystemStateDoc {
@@ -47,7 +55,7 @@ export async function markCleaningStarted(db: Db): Promise<void> {
       'cleaning.startedAt': new Date(),
       'cleaning.steps': { rules: 'pendiente', llm: 'pendiente' },
     },
-    { 'cleaning.finishedAt': '' },
+    { 'cleaning.finishedAt': '', 'cleaning.progress': '' },
   );
 }
 
@@ -55,6 +63,15 @@ export async function markStep(db: Db, step: 'rules', status: RulesStepStatus): 
 export async function markStep(db: Db, step: 'llm', status: LlmStepState): Promise<void>;
 export async function markStep(db: Db, step: 'rules' | 'llm', status: string): Promise<void> {
   await update(db, { [`cleaning.steps.${step}`]: status });
+}
+
+/** One write per step and per LLM batch (batches are at least LLM_MIN_INTERVAL_MS apart). */
+export async function markProgress(db: Db, progress: CleaningProgress): Promise<void> {
+  await update(db, { 'cleaning.progress': progress });
+}
+
+export async function clearProgress(db: Db): Promise<void> {
+  await update(db, {}, { 'cleaning.progress': '' });
 }
 
 export async function markCleaningFinished(db: Db): Promise<void> {

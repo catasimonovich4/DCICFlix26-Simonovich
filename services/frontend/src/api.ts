@@ -9,6 +9,8 @@ export interface CleaningState {
     rules?: 'pendiente' | 'en_progreso' | 'terminado';
     llm?: 'pendiente' | 'en_progreso' | 'terminado' | 'omitido' | 'fallido';
   };
+  /** Present while a cleaning run is going; current/total count LLM batches (null for the rules). */
+  progress?: { step: string; current: number | null; total: number | null };
 }
 
 export interface RecommenderState {
@@ -21,7 +23,7 @@ export interface RecommenderState {
 export interface SystemStatus {
   mongo: boolean;
   rabbitmq: boolean;
-  counts: { movies: number | null; reviews: number | null };
+  counts: { movies: number | null; reviews: number | null; users: number | null };
   phase: Phase;
   cleaning: CleaningState | null;
   recommender: RecommenderState | null;
@@ -36,7 +38,7 @@ export async function fetchStatus(signal?: AbortSignal): Promise<SystemStatus> {
 }
 
 // Mirror GET /api/audit/summary and GET /api/audit/records (docs/contratos.md).
-export interface AuditStep {
+interface AuditStep {
   step: string;
   durationMs: number;
   changes: number;
@@ -78,7 +80,7 @@ export interface AuditRecordsPage {
   total: number;
 }
 
-export interface AuditRecordsQuery {
+interface AuditRecordsQuery {
   rule?: string;
   entity?: string;
   page: number;
@@ -103,4 +105,136 @@ export async function fetchAuditRecords(query: AuditRecordsQuery, signal?: Abort
     throw new Error(`HTTP ${response.status}`);
   }
   return (await response.json()) as AuditRecordsPage;
+}
+
+// Catalog, reviews and recommendations (docs/contratos.md, "HTTP — gateway").
+export interface Page<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+/** Why a search result matched when it was not by title. */
+export interface MatchReason {
+  field: 'director' | 'cast' | 'genre' | 'year';
+  value: string;
+}
+
+export interface MovieSummary {
+  _id: string;
+  title: string;
+  year?: number | null;
+  poster?: string | null;
+  genres?: string[];
+  imdb?: { rating?: number | null };
+  match?: MatchReason;
+}
+
+export interface MovieDetail extends MovieSummary {
+  plot?: string;
+  fullplot?: string;
+  cast?: string[];
+  directors?: string[];
+  writers?: string[];
+  runtime?: number | null;
+  rated?: string;
+  countries?: string[];
+  languages?: string[];
+  released?: string;
+  imdb?: { rating?: number | null; votes?: number | null };
+}
+
+export interface Review {
+  _id: string;
+  user_id: string | null;
+  user_name?: string | null;
+  rating: number | null;
+  rating_imputed?: boolean;
+  anonymous?: boolean;
+  comment: string | null;
+  date?: string | null;
+  createdAt?: string;
+}
+
+export interface UserSummary {
+  user_id: string;
+  user_name: string | null;
+  reviews: number;
+}
+
+export type Reason = { type: 'porque_te_gusto'; movieId: string; title: string | null } | { type: 'popular' };
+
+export interface RecommendedMovie {
+  movieId: string;
+  score: number;
+  title: string | null;
+  poster: string | null;
+  year: number | null;
+  genres: string[];
+  imdb: { rating: number | null };
+  reason?: Reason;
+}
+
+/**
+ * Error with the gateway's status code, its user-facing message and its machine-readable cause:
+ * `reason` when the body has one (e.g. `no_api_key`), otherwise its `error` code.
+ */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly reason: string | null = null,
+  ) {
+    super(message);
+  }
+}
+
+async function toApiError(response: Response): Promise<ApiError> {
+  const body = (await response.json().catch(() => null)) as { message?: string; reason?: string; error?: string } | null;
+  return new ApiError(response.status, body?.message ?? `HTTP ${response.status}`, body?.reason ?? body?.error ?? null);
+}
+
+export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(url, { signal });
+  if (!response.ok) throw await toApiError(response);
+  return (await response.json()) as T;
+}
+
+interface NewReview {
+  movieId: string;
+  userId: string;
+  rating: number;
+  comment: string;
+}
+
+/** Resolves with the message id: the review is queued (202), not yet persisted. */
+export async function postReview(review: NewReview): Promise<string> {
+  const response = await fetch('/api/reviews', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(review),
+  });
+  if (response.status !== 202) throw await toApiError(response);
+  return ((await response.json()) as { id: string }).id;
+}
+
+export type TargetLang = 'es' | 'pt' | 'fr' | 'it';
+
+interface TranslatedText {
+  key: string;
+  text: string;
+  cached: boolean;
+}
+
+/** One call for every visible text; keys the model could not translate are left out. */
+export async function postTranslate(lang: TargetLang, keys: string[], signal?: AbortSignal): Promise<TranslatedText[]> {
+  const response = await fetch('/api/translate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ lang, keys }),
+    signal,
+  });
+  if (!response.ok) throw await toApiError(response);
+  return ((await response.json()) as { items: TranslatedText[] }).items;
 }

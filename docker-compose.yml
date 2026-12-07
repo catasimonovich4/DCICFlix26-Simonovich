@@ -57,6 +57,7 @@ services:
       MONGO_DB: ${MONGO_DB:-peliculas-proyectos}
       RABBITMQ_URL: ${RABBITMQ_URL:-amqp://guest:guest@rabbitmq:5672}
       RECOMMENDER_URL: ${RECOMMENDER_URL:-http://recomendador:8000}
+      ASISTENTE_IA_URL: ${ASISTENTE_IA_URL:-http://asistente-ia:3100}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     networks:
       - red_front
@@ -69,6 +70,32 @@ services:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:$${PORT}/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    restart: unless-stopped
+
+  ingesta-worker:
+    build: ./services/ingesta-worker
+    environment:
+      MONGO_URL: ${MONGO_URL:-mongodb://mongo:27017}
+      MONGO_DB: ${MONGO_DB:-peliculas-proyectos}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://guest:guest@rabbitmq:5672}
+      PREFETCH: ${INGESTA_PREFETCH:-10}
+      HEALTH_PORT: 8080
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    networks:
+      - red_back
+      - red_datos
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:$${HEALTH_PORT}/health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -105,7 +132,18 @@ services:
       MONGO_DB: ${MONGO_DB:-peliculas-proyectos}
       MODEL_DIR: /data
       STATE_POLL_INTERVAL_S: ${STATE_POLL_INTERVAL_S:-3}
-      TRAINING_STUB_DELAY_S: ${TRAINING_STUB_DELAY_S:-5}
+      REFRESH_INTERVAL_S: ${REFRESH_INTERVAL_S:-60}
+      RETRAIN_EVERY_N_REVIEWS: ${RETRAIN_EVERY_N_REVIEWS:-50}
+      # Similar movies: w_sim·cosine + w_q·WR_norm.
+      SIMILAR_W_SIM: ${SIMILAR_W_SIM:-0.85}
+      SIMILAR_W_QUALITY: ${SIMILAR_W_QUALITY:-0.15}
+      # "Recomendadas para vos": α·svd + β·content + γ·quality.
+      HYBRID_ALPHA: ${HYBRID_ALPHA:-0.5}
+      HYBRID_BETA: ${HYBRID_BETA:-0.35}
+      HYBRID_GAMMA: ${HYBRID_GAMMA:-0.15}
+      SVD_N_FACTORS: ${SVD_N_FACTORS:-50}
+      SVD_N_EPOCHS: ${SVD_N_EPOCHS:-20}
+      SVD_REG_ALL: ${SVD_REG_ALL:-0.05}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - recomendador_data:/data
@@ -121,6 +159,32 @@ services:
         - python
         - -c
         - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    restart: unless-stopped
+
+  asistente-ia:
+    build: ./services/asistente-ia
+    environment:
+      PORT: 3100
+      MONGO_URL: ${MONGO_URL:-mongodb://mongo:27017}
+      MONGO_DB: ${MONGO_DB:-peliculas-proyectos}
+      # Optional, same key as agente-limpieza (shared free-tier quota). Empty = only cached translations.
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-gemini-3.5-flash-lite}
+      LLM_MIN_INTERVAL_MS: ${LLM_MIN_INTERVAL_MS:-4000}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    networks:
+      - red_back
+      - red_datos
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:$${PORT}/health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 3

@@ -14,7 +14,7 @@ pass() { printf '\033[32m[PASS]\033[0m %s\n' "$1"; }
 fail() { printf '\033[31m[FAIL]\033[0m %s\n' "$1"; failures=$((failures + 1)); }
 
 # A stopped container would make the "must not resolve" check pass for the wrong reason.
-for service in frontend gateway; do
+for service in frontend gateway ingesta-worker asistente-ia; do
   if [ -z "$(docker compose ps --status running --quiet "$service")" ]; then
     printf '\033[31m[ERROR]\033[0m el servicio "%s" no está corriendo; ejecutá `docker compose up` primero.\n' "$service"
     exit 2
@@ -37,6 +37,32 @@ if address=$(docker compose exec -T gateway getent hosts mongo 2>/dev/null); the
   pass "gateway resuelve el host 'mongo' ($(echo "$address" | awk '{print $1}'))"
 else
   fail "gateway no resuelve el host 'mongo'"
+fi
+
+# The worker lives in red_back + red_datos only: it must not see the public-facing frontend.
+if docker compose exec -T ingesta-worker getent hosts frontend >/dev/null 2>&1; then
+  fail "ingesta-worker resuelve el host 'frontend' (debería estar aislado)"
+else
+  pass "ingesta-worker NO resuelve el host 'frontend'"
+fi
+
+if docker compose exec -T ingesta-worker getent hosts mongo >/dev/null 2>&1; then
+  pass "ingesta-worker resuelve el host 'mongo'"
+else
+  fail "ingesta-worker no resuelve el host 'mongo'"
+fi
+
+# asistente-ia talks to the LLM API and Mongo; it and the frontend must not see each other.
+if docker compose exec -T asistente-ia getent hosts frontend >/dev/null 2>&1; then
+  fail "asistente-ia resuelve el host 'frontend' (debería estar aislado)"
+else
+  pass "asistente-ia NO resuelve el host 'frontend'"
+fi
+
+if docker compose exec -T frontend getent hosts asistente-ia >/dev/null 2>&1; then
+  fail "frontend resuelve el host 'asistente-ia' (debería estar aislado)"
+else
+  pass "frontend NO resuelve el host 'asistente-ia'"
 fi
 
 echo

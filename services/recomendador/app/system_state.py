@@ -40,3 +40,8 @@ def mark_ready(db: Database, model: Model) -> None:
             "phase": "listo",
         },
     )
+
+
+def mark_watermark(db: Database, watermark: datetime) -> None:
+    """New reviews were folded into the served recommendations without retraining."""
+    _update(db, {"recommender.dataWatermark": watermark})

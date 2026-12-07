@@ -16,6 +16,7 @@ El agente de limpieza y el recomendador **no usan RabbitMQ**: se coordinan solo 
 - **Cold start:** no hay documento → el agente limpia (`curando` → `indexando`) → el recomendador, que consultaba `system_state` periódicamente, entrena y marca `listo`.
 - **Warm start:** el documento ya dice `cleaning.status: "terminado"` → el agente termina sin hacer nada y el recomendador carga el modelo del volumen `recomendador_data` sin entrenar. La fase es `listo` desde el principio. Si el paso del LLM había quedado `omitido` o `fallido` y ahora hay clave, el agente corre **solo** ese paso, sin cambiar la fase (ver [Pasos de la limpieza](#pasos-de-la-limpieza-y-corridas-posteriores)).
 - **Modelo perdido:** `cleaning.status: "terminado"` pero no hay modelo en el volumen (o el modelo corresponde a otra limpieza) → el recomendador reentrena; la limpieza no se vuelve a correr.
+- **Con el sistema `listo`:** el recomendador revisa cada `REFRESH_INTERVAL_S` si hay reseñas nuevas o una limpieza posterior y se actualiza en segundo plano, sin cambiar la fase (ver [Actualización en segundo plano](#actualización-en-segundo-plano)).
 
 ## Mongo — colección `system_state`
 
@@ -32,7 +33,8 @@ Un único documento, `_id: "global"`. Las fechas se guardan como `Date` de BSON 
     "steps": {
       "rules": "pendiente | en_progreso | terminado",
       "llm":   "pendiente | en_progreso | terminado | omitido | fallido"
-    }
+    },
+    "progress": { "step": "imputacion_llm", "current": 12, "total": 54 }
   },
   "recommender": { "status": "esperando | entrenando | listo", "trainedAt": "<fecha>", "modelVersion": "<string>", "dataWatermark": "<fecha>" },
   "updatedAt": "<fecha>"
@@ -48,21 +50,51 @@ Un único documento, `_id: "global"`. Las fechas se guardan como `Date` de BSON 
 | Campo | Escribe | Cuándo |
 |---|---|---|
 | `cleaning.*` | agente-limpieza | `en_progreso` + `startedAt` al empezar; `terminado` + `finishedAt` al terminar; `steps.*` al empezar y terminar cada paso; `finishedAt` de nuevo si una corrida posterior cambia datos |
+| `cleaning.progress` | agente-limpieza | ver [Progreso de la limpieza](#progreso-de-la-limpieza) |
 | `phase: "curando"` | agente-limpieza | al empezar la limpieza |
 | `phase: "indexando"` | agente-limpieza | al terminar la limpieza |
 | `phase: "indexando"` | recomendador | solo al **re**entrenar con la limpieza ya terminada (modelo perdido), para que el sistema no figure `listo` mientras no puede recomendar |
-| `recommender.*` | recomendador | `esperando` mientras la limpieza no terminó; `entrenando` durante el entrenamiento; `listo` con `trainedAt`, `modelVersion` y `dataWatermark` |
+| `recommender.*` | recomendador | `esperando` mientras la limpieza no terminó; `entrenando` durante el entrenamiento de arranque; `listo` con `trainedAt`, `modelVersion` y `dataWatermark`. Un reentrenamiento en segundo plano no pasa por `entrenando`: al terminar actualiza `trainedAt`, `modelVersion` y `dataWatermark` |
+| `recommender.dataWatermark` | recomendador | además, cada vez que incorpora reseñas nuevas sin reentrenar |
 | `phase: "listo"` | recomendador | al terminar de entrenar o de cargar el modelo |
 
 El gateway **solo lee** `system_state`.
 
+### Progreso de la limpieza
+
+`cleaning.progress` dice en qué paso está la corrida en curso, para que la interfaz muestre el avance del cold start:
+
+- `step`: el nombre del paso, el mismo de `audit_summary.runs[].steps[].step` (`normalizar_peliculas`, `deduplicar_peliculas`, `normalizar_resenas`, `comentarios_basura`, `resenas_huerfanas`, `votos_duplicados`, `imputacion_llm`).
+- `current` / `total`: en `imputacion_llm`, lotes enviados al LLM y lotes totales (`total` es `0` si no hay reseñas pendientes); en los pasos de reglas, `null`.
+
+Se escribe al empezar cada paso y después de cada lote del LLM: como mucho una escritura cada `LLM_MIN_INTERVAL_MS`, porque los lotes van espaciados. Se borra al empezar una corrida `completa` y al terminar cualquier corrida. Las corridas `forzada` y `solo_llm` también lo escriben, pero con la fase en `listo` la interfaz no lo muestra. La etapa de entrenamiento no tiene progreso propio: es la fase `indexando`.
+
 ### `dataWatermark`
 
-Fecha (`date`) de la reseña más reciente que el recomendador ya incorporó a su modelo. Se calcula y se guarda al entrenar. Más adelante el recomendador la va a usar para detectar reseñas nuevas consultando Mongo periódicamente (`reviews.date > dataWatermark`).
+Instante hasta el que las reseñas nuevas ya están reflejadas en las recomendaciones que sirve el recomendador. Se compara con el campo **`createdAt`** de las reseñas (no con `date`: el dataset trae fechas de reseña futuras, hasta 2027).
+
+- Al entrenar vale el momento en que se empezaron a leer los datos: toda reseña persistida antes está en el modelo.
+- Cuando el recomendador incorpora reseñas nuevas sin reentrenar, avanza al `createdAt` más reciente que procesó.
 
 ### Modelo en disco
 
-El recomendador guarda el modelo en el volumen `recomendador_data`. Junto con el modelo guarda el `cleaning.finishedAt` de la limpieza con la que entrenó: si al arrancar no coincide con el de `system_state` (por ejemplo, se borró solo el volumen de Mongo), el modelo se considera desactualizado y se reentrena.
+El recomendador guarda el modelo en el volumen `recomendador_data`, en `model.joblib` (escrito en un archivo temporal y renombrado, así nunca queda a medio escribir). Contiene el vectorizador TF-IDF, la matriz TF-IDF, los similares de cada película, el top 20 de cada usuario, el modelo SVD de Surprise y los metadatos: `modelVersion`, `trainedAt`, `dataWatermark`, `cleaningFinishedAt` y `reviewCount`.
+
+`cleaningFinishedAt` es el `cleaning.finishedAt` de la limpieza con la que entrenó: si al arrancar no coincide con el de `system_state` (por ejemplo, se borró solo el volumen de Mongo), el modelo se considera desactualizado y se reentrena. Con el modelo en `model.joblib` intacto, el arranque solo lo carga (warm start).
+
+### Actualización en segundo plano
+
+Una vez `listo`, el recomendador revisa cada `REFRESH_INTERVAL_S` (default 60 s), sin bloquear las consultas:
+
+| Detecta | Hace |
+|---|---|
+| Reseñas con `createdAt` > `dataWatermark` | Recalcula en el momento el top de cada usuario afectado (perfil de contenido con todas sus reseñas y su vector SVD actual, si lo tiene) y avanza `dataWatermark` |
+| `RETRAIN_EVERY_N_REVIEWS` (default 50) o más reseñas con `createdAt` posterior al entrenamiento | Reentrena todo en otro hilo |
+| `cleaning.finishedAt` posterior al `cleaningFinishedAt` del modelo (por ejemplo, el paso del LLM se completó en un arranque posterior) | Reentrena todo en otro hilo |
+
+Mientras reentrena sigue sirviendo el modelo anterior y la fase sigue en `listo`. Al terminar reemplaza el modelo en memoria de una sola vez (una única referencia) y lo guarda en el volumen. Los cambios incrementales viven solo en memoria: después de un reinicio se vuelven a aplicar desde el `dataWatermark` del archivo.
+
+Para que esto funcione, **toda reseña nueva debe tener `createdAt`** (ver [Mongo — datos saneados](#mongo--datos-saneados-movies-reviews)). El recomendador crea el índice parcial `createdAt_1` (`partialFilterExpression: { createdAt: { $exists: true } }`) para que esta consulta no recorra la colección.
 
 ### Pasos de la limpieza y corridas posteriores
 
@@ -99,10 +131,11 @@ Después de la limpieza, los servicios pueden asumir:
 | `reviews` | `user_id` | `usr_0001` … `usr_2000`, o `null` en las reseñas anónimas |
 | `reviews` | `anonymous` | `true` en las reseñas anónimas (ausente en las demás). No participan en la personalización ni en el selector de usuario, pero se muestran en la ficha de la película |
 | `reviews` | `rating` | entero 1–5, o `null` si no se pudo determinar |
-| `reviews` | `rating_imputed` | `true` si la nota la infirió el LLM (la UI la muestra como "nota inferida por IA") |
+| `reviews` | `rating_imputed` | `true` si la nota la infirió el LLM (la UI la muestra como "nota inferida por IA"); `false` en las reseñas enviadas por la plataforma |
 | `reviews` | `comment` | string, o `null` si era basura |
 | `reviews` | `date` | `Date`, o `null` si no era interpretable |
 | `reviews` | `movie_id` | `ObjectId` de una película existente |
+| `reviews` | `createdAt` | `Date` del momento en que se persistió. Ausente en las reseñas del dataset; **obligatorio** en toda reseña nueva (la escribe el ingesta-worker) |
 
 **Índice único parcial** en `reviews`: `movie_id_1_user_id_1_unique`, `{ movie_id: 1, user_id: 1 }` con `partialFilterExpression: { user_id: { $type: "string" } }`. Garantiza un solo voto por usuario identificado y película; las reseñas anónimas (`user_id: null`) quedan fuera. Una segunda inserción del mismo usuario para la misma película falla con el error de clave duplicada (código `11000`): el ingesta-worker debe tratarlo como un voto que ya existe. El agente lo crea antes de borrar el índice no único `movie_id_1_user_id_1` de `mongo-init.sh`, así siempre hay un índice con esas claves (el healthcheck de mongo lo busca).
 
@@ -166,8 +199,6 @@ Las escribe el agente de limpieza; el gateway solo las lee.
 
 ## RabbitMQ — ingesta de reseñas
 
-> Se implementa en un prompt posterior; por ahora solo se documenta.
-
 | Recurso | Nombre | Tipo / propiedades |
 |---|---|---|
 | Exchange | `flix.reviews` | `direct`, durable |
@@ -193,7 +224,7 @@ Mensajes persistentes (`deliveryMode: 2`), `contentType: application/json`:
 ### `review.nueva`
 
 - **Publica:** gateway, al recibir una reseña del frontend (ya validada).
-- **Consume:** ingesta-worker, que la persiste en la colección `reviews`. ACK manual después de escribir en Mongo; un mensaje inválido se rechaza sin reencolar (`nack`, `requeue: false`) y termina en `ingesta.reviews.dlq`.
+- **Consume:** ingesta-worker, que la persiste en la colección `reviews` con `createdAt` (fecha de persistencia, obligatoria: el recomendador la usa para detectar reseñas nuevas). ACK manual después de escribir en Mongo; un mensaje inválido se rechaza sin reencolar (`nack`, `requeue: false`) y termina en `ingesta.reviews.dlq`.
 
 ```json
 {
@@ -215,7 +246,18 @@ Mensajes persistentes (`deliveryMode: 2`), `contentType: application/json`:
 | `movie_id` | string | `ObjectId` de `movies` en hexadecimal (24 caracteres); el worker lo convierte a `ObjectId` |
 | `user_id` | string | identificador del usuario (formato del dataset: `usr_NNNN`) |
 | `rating` | entero | 1 a 5 |
-| `comment` | string | texto de la reseña |
+| `comment` | string | texto de la reseña, de 1 a 2000 caracteres (sin espacios al inicio ni al final) |
+
+### Persistencia (ingesta-worker)
+
+- `prefetch` 10 y **ACK manual después de escribir en Mongo**. Si el worker se cae antes del ACK, RabbitMQ reentrega el mensaje: nada se pierde.
+- **Upsert por `{ movie_id, user_id }`** (el índice único parcial no admite dos votos del mismo usuario): un voto nuevo del mismo usuario sobre la misma película **reemplaza** al anterior. Como el upsert es idempotente, una reentrega no duplica la reseña.
+- Campos que escribe: `user_name` (de una reseña previa del usuario, o `null`), `rating`, `comment`, `date` (= `occurredAt` del sobre), `createdAt` (= momento de la escritura; lo usa el recomendador) y `rating_imputed: false`. Nunca escribe `user_email`.
+- **Errores:**
+  - mensaje que no es JSON, sobre o `payload` inválido, o película inexistente → `nack` sin reencolar → `ingesta.reviews.dlq`;
+  - error de Mongo → hasta 3 reintentos con backoff (0,5 s, 1 s, 2 s) y, si sigue fallando, a la DLQ.
+
+  Cada caso queda en el log con el `id` del mensaje.
 
 ## HTTP — recomendador (interno, `red_back`)
 
@@ -224,19 +266,94 @@ Base: `http://recomendador:8000`. Solo lo llama el gateway.
 | Método y ruta | Respuesta |
 |---|---|
 | `GET /health` | `200 {"status": "ok"}` desde que arranca el servidor |
-| `GET /recommendations/user/{user_id}` | `200 {"user_id": "...", "items": []}` si está listo; `503 {"detail": "..."}` si no |
-| `GET /similar/{movie_id}` | `200 {"movie_id": "...", "items": []}` si está listo; `503 {"detail": "..."}` si no |
+| `GET /recommendations/user/{user_id}?limit=20` | `200 [{"movieId", "score", "reason"}]`, el top precalculado del usuario (`limit` 1–20, default 20). `404` si el usuario no está en `usr_0001`…`usr_2000` |
+| `GET /similar/{movie_id}?limit=12` | `200 [{"movieId", "score"}]` (`limit` 1–20, default 12). `404` si la película no existe |
+
+Los dos responden `503 {"detail": "..."}` mientras no hay modelo cargado y `422` si `limit` es inválido. Son búsquedas en memoria: no calculan nada en la petición.
+
+- `score`: en las recomendaciones, `α·svd + β·contenido + γ·calidad` con cada componente normalizado a [0, 1] entre los candidatos del usuario; en los similares, `w_sim·coseno + w_q·WR_normalizado`. Pesos en `docker-compose.yml`.
+- `reason`: `{"type": "porque_te_gusto", "movieId": "..."}` (la película que el usuario puntuó alto más parecida a la recomendada) o `{"type": "popular"}` (ninguna se parece lo suficiente, o el usuario no tiene reseñas y recibe el top por WR).
+
+## Mongo — caché de traducciones (`translations`)
+
+La escribe y la lee solo `asistente-ia`. Un documento por texto e idioma:
+
+```json
+{
+  "key": "movie:573a1397f29313caabce8347:fullplot",
+  "lang": "es",
+  "sourceHash": "<sha256 en hexadecimal del texto original>",
+  "text": "<traducción>",
+  "model": "gemini-3.5-flash-lite",
+  "translatedAt": "<fecha>"
+}
+```
+
+- **Índice único** `key_1_lang_1_unique`: `{ key: 1, lang: 1 }`. Lo crea `asistente-ia` al conectarse.
+- Solo se guardan traducciones que pasaron la validación (ver abajo). Al arrancar, `asistente-ia` lee los originales (`plot`, `fullplot`, `comment`) y borra las entradas que no la pasan, por ejemplo las que son el original sin traducir. Informa en el log cuántas revisó y borró, y por qué motivo.
+- Una entrada es válida solo si su `sourceHash` coincide con el hash del texto actual; si no, se vuelve a traducir y se reemplaza (upsert por `{ key, lang }`).
+- Formato de `key`: `movie:<id>:plot`, `movie:<id>:fullplot` o `review:<id>:comment` (`<id>`: ObjectId en hexadecimal).
+
+## HTTP — asistente-ia (interno, `red_back`)
+
+Base: `http://asistente-ia:3100`. Solo lo llama el gateway.
+
+| Método y ruta | Respuesta |
+|---|---|
+| `GET /health` | `200 {"status": "ok"}` desde que arranca el servidor |
+| `POST /translate` | Cuerpo `{"lang", "items": [{"key", "text"}]}`. `200 {"items": [{"key", "text", "cached"}]}` |
+
+- `lang`: `es`, `pt`, `fr` o `it` (los originales están en inglés). `items`: de 1 a 25, `key` de hasta 200 caracteres y `text` de 1 a 10 000. Un cuerpo inválido responde `400`.
+- Las claves con traducción vigente en `translations` salen de la caché (`cached: true`). Un texto que ya está en el idioma pedido (por ejemplo, una reseña nueva escrita en español) no se envía al LLM.
+- Las demás van al LLM (`cached: false`): cada texto de más de 800 caracteres (en general el `fullplot`) en una solicitud propia, y todos los cortos juntos en **una sola** solicitud. Salida acotada a 16 384 tokens; si el modelo la corta, se registra en el log.
+- **Validación** de cada traducción antes de mostrarla o guardarla. Se rechaza si falta, si es el original (mismas palabras, sin contar puntuación ni mayúsculas), si en un texto de más de 20 palabras comparte más del 60% de las palabras del original, o si sus palabras frecuentes indican otro idioma.
+- Una traducción rechazada se reintenta **una vez**, sola y con una consigna que avisa que volvió sin traducir (con temperatura 0,4: a temperatura 0 la misma entrada da la misma respuesta). Si vuelve a fallar, la clave **no aparece** en la respuesta: el cliente muestra el original sin la etiqueta de IA y se intenta de nuevo en la próxima llamada. Las claves repetidas se responden una vez.
+- `503 {"error": "translation_unavailable", "reason", "message"}` cuando hay algo que traducir y no se puede: `reason` es `no_api_key` (falta `LLM_API_KEY`), `quota_exhausted` (cupo diario agotado), `rate_limited` (el límite por minuto siguió rechazando la solicitud hasta agotar el tiempo disponible), `llm_unavailable` (la API falla, no responde en ~50 s o no devolvió ninguna traducción válida) o `mongo_unavailable`. Sin clave, lo que ya está en caché se sigue sirviendo con `200`.
 
 ## HTTP — gateway (público, vía Nginx del frontend)
 
 | Método y ruta | Respuesta |
 |---|---|
-| `GET /api/status` | `200` con `mongo`, `rabbitmq`, `counts`, `phase`, `cleaning` y `recommender` (`null` si no hay dato) |
-| `GET /api/recommendations/user/:userId` | proxy a `/recommendations/user/{user_id}` |
-| `GET /api/movies/:id/similar` | proxy a `/similar/{movie_id}` |
+| `GET /api/status` | `200` con `mongo`, `rabbitmq`, `counts`, `phase`, `cleaning` (con `progress` mientras corre la limpieza) y `recommender` (`null` si no hay dato). `rabbitmq` es `true` cuando hay un canal listo para publicar. `counts`: `movies`, `reviews` y `users` (usuarios identificados con al menos una reseña; sale de la misma agregación que `GET /api/users` y se cachea igual); `null` sin Mongo |
+| `GET /api/movies?search=&genre=&page=&pageSize=` | `200 {"items", "total", "page", "pageSize"}`. Ítems: `_id`, `title`, `year`, `poster`, `genres`, `imdb.rating`. `genre`: género exacto, combinable con `search`; `page` ≥ 1; `pageSize` 1–50 (default 24). Sin `search`, ordenados por `imdb.votes` descendente. Con `search`, ver [Búsqueda del catálogo](#búsqueda-del-catálogo) |
+| `GET /api/genres` | `200 ["Action", ...]`, géneros distintos ordenados. Se cachea en memoria una vez que la fase es `listo` |
+| `GET /api/movies/:id` | `200` con el documento completo de la película; `400 {"error": "invalid_id"}` si el id no es un ObjectId; `404 {"error": "not_found"}` si no existe |
+| `GET /api/movies/:id/reviews?page=&pageSize=` | `200 {"items", "total", "page", "pageSize"}` con `_id`, `user_id`, `user_name`, `rating`, `rating_imputed`, `anonymous`, `comment`, `date`, `createdAt` (sin `user_email`). Primero las enviadas por la plataforma (`createdAt` descendente), después por `date` descendente; las fechas `null` al final. Mismos `400`/paginado que arriba |
+| `GET /api/users?search=` | `200 [{"user_id", "user_name", "reviews"}]`, como máximo 50, de `usr_0001`–`usr_2000`; `search` filtra por id o nombre. Sale de una agregación sobre `reviews` que se cachea en memoria una vez que la fase es `listo` (las cantidades no se actualizan con las reseñas nuevas hasta reiniciar el gateway) |
+| `POST /api/reviews` | Cuerpo `{"movieId", "userId", "rating", "comment"}`. Publica `review.nueva` (mensaje persistente, con confirmación del broker) y responde `202 {"id": "<id del mensaje>"}`: la reseña se persiste de forma asincrónica. `503 {"error": "not_ready"}` si la fase no es `listo`; `400 {"error": "invalid_review", "message"}` si `rating` no es entero 1–5, `comment` queda vacío o supera 2000 caracteres, el usuario está fuera del universo o la película no existe; `503 {"error": "broker_unavailable"}` si RabbitMQ no está disponible o no confirma el mensaje. **El gateway no escribe en Mongo** |
+| `GET /api/recommendations/user/:userId?limit=` | `200 [<ítem>]` con `reason` (`limit` 1–20, default 20); `404 {"error": "not_found"}` si el usuario no existe |
+| `GET /api/movies/:id/similar?limit=` | `200 [<ítem>]` sin `reason` (`limit` 1–20, default 12); `404 {"error": "not_found"}` si la película no existe |
+| `POST /api/translate` | Cuerpo `{"lang", "keys": ["movie:<id>:fullplot", "review:<id>:comment", ...]}` (`lang`: `es`, `pt`, `fr` o `it`; de 1 a 25 claves con el formato de [`translations`](#mongo--caché-de-traducciones-translations)). El gateway lee los textos de Mongo (las claves sin texto se omiten) y los envía a `asistente-ia`. `200 {"items": [{"key", "text", "cached"}]}`, `400` si el cuerpo es inválido, `503` con el cuerpo de `asistente-ia` si este no puede traducir, `503 {"error": "translation_unavailable", "reason": "service_unavailable"}` si no responde y `503 {"error": "mongo_unavailable"}`. Funciona en cualquier fase |
 | `GET /api/audit/summary` | `200` con el documento `audit_summary` (sin `_id`); `404 {"error": "no_summary"}` si todavía no hay |
 | `GET /api/audit/records?rule=&entity=&page=&pageSize=` | `200 {"items": [<audit_log>], "page", "pageSize", "total"}`, ordenado por `_id`. `rule` y `entity` son opcionales; `page` ≥ 1 (default 1); `pageSize` 1–50 (default 50). Un valor inválido responde `400` |
 
-Los endpoints de auditoría responden `503 {"error": "mongo_unavailable"}` si el gateway todavía no se conectó a Mongo.
+Los endpoints de lectura (catálogo y auditoría) funcionan en cualquier fase y responden `503 {"error": "mongo_unavailable"}` si el gateway todavía no se conectó a Mongo.
 
 Los dos proxies responden `503 {"error": "not_ready", "message": "...", "phase": "..."}` si la fase no es `listo`, y `503 {"error": "recommender_unavailable", "message": "..."}` si el recomendador no responde o todavía no cargó el modelo.
+
+Cada ítem completa la respuesta del recomendador con **una sola** consulta `$in` a `movies` (con proyección); las películas que ya no existen se omiten:
+
+```json
+{
+  "movieId": "573a1396f29313caabce4a9a", "score": 0.7189,
+  "title": "The Godfather", "poster": "https://...", "year": 1972, "genres": ["Crime", "Drama"], "imdb": { "rating": 9.2 },
+  "reason": { "type": "porque_te_gusto", "movieId": "573a139af29313caabcef0ad", "title": "Casino" }
+}
+```
+
+Las dos rutas devuelven el header `Server-Timing` con `recommender`, `mongo` y `total` (ms). Si falla la consulta a Mongo responden `503 {"error": "mongo_unavailable"}`.
+
+### Búsqueda del catálogo
+
+`search` es un solo texto que se busca, sin distinguir mayúsculas y como subcadena literal (los caracteres especiales no tienen significado), en `title`, `directors`, `cast` y `genres`; si son 4 dígitos, también coincide con `year`.
+
+- **Orden:** primero las coincidencias en el título, después en director o reparto, después en género o año; dentro de cada grupo, por `imdb.votes` descendente (y `_id`).
+- **Motivo:** cada ítem que no coincidió por el título trae `match: { "field": "director" | "cast" | "genre" | "year", "value": "Christopher Nolan" }` (el primer director, actor, género o año que coincidió).
+
+**Enfoque: índice en memoria en el gateway.** Al conectarse a Mongo, el gateway lee de `movies` solo los campos que se buscan o se devuelven (unos pocos MB para ~19 mil películas) y resuelve cada búsqueda recorriéndolos en memoria.
+
+- Un `$or` de expresiones regulares sin ancla y sin distinguir mayúsculas no puede aprovechar índices B-tree: medido en Mongo, con el orden por relevancia calculado en una agregación, tardaba de 105 a 445 ms por consulta (recorre los documentos completos, con `fullplot`, `tomatoes`, etc.).
+- Un índice de texto no encuentra subcadenas (`matri`), no exige todas las palabras (`tom hanks` traería cualquier "tom") y ordena por su propio puntaje, no por el criterio de arriba.
+- En memoria, el mismo criterio tarda unos milisegundos. Medido con `scripts/bench-search.sh` (50 consultas variadas a través de Nginx y el gateway): **p50 16,7 ms, p95 34,8 ms**, máximo 47 ms.
+
+El índice se reconstruye cuando cambia `cleaning.finishedAt` (por ejemplo, después de una corrida `solo_llm` o `forzada`) y, mientras la fase no es `listo`, como mucho cada 30 s. Una reconstrucción tarda unos 600 ms y la paga la primera búsqueda que la necesita.

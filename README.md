@@ -1,27 +1,446 @@
 # DCIC-Flix26
 
-Plataforma de catálogo de películas basada en microservicios, orquestada con Docker Compose.
-Proyecto final de Tópicos Avanzados de Desarrollo Web (DCIC-UNS, 2026).
+Catálogo de películas con microservicios orquestados por Docker Compose, que incluye un agente de limpieza con LLM, un recomendador híbrido, traducción de sinopsis y reseñas con LLM e ingesta asincrónica por RabbitMQ. Proyecto final de Tópicos Avanzados de Desarrollo Web (DCIC-UNS, 2026).
 
-## Ejecución
+**Alumno:** `Catalina Simonovich`
 
-1. Colocar en la raíz el archivo `.env` entregado por Moodle (o crearlo a partir de `.env.example`). Sin él, el sistema funciona igual, pero sin la imputación de ratings por LLM.
-2. Levantar todo:
+---
 
-   ```bash
-   docker compose up --build
-   ```
+## 1. Ejecución
 
-3. Abrir <http://localhost:8080>.
+**Requisitos:** Docker con Compose v2, y los puertos **8080** (app) y **15672** (panel de RabbitMQ) libres.
 
-Si el `.env` se agrega después del primer arranque, basta con volver a correr `docker compose up`: el agente de limpieza ejecuta solo el paso pendiente del LLM.
+```bash
+git clone <repo> && cd <repo>
+# Colocar en la raíz el .env entregado por Moodle (o copiar .env.example a .env y completar LLM_API_KEY)
+docker compose up --build
+```
 
-## Arquitectura
+| Qué | Dónde |
+|---|---|
+| Aplicación | <http://localhost:8080> |
+| Auditoría de la limpieza (ruta oculta) | <http://localhost:8080/audit> |
+| Panel de RabbitMQ | <http://localhost:15672> (`guest` / `guest`) |
 
-## Agente de limpieza
+**Qué esperar**
 
-## Motor de recomendaciones
+| Arranque | Duración | Estado de la interfaz |
+|---|---|---|
+| Primero (cold start) | **~6–7 min**. La imputación de notas con el LLM tarda unos 6 min, porque el nivel gratuito obliga a espaciar las solicitudes; las reglas tardan ~5 s y el entrenamiento ~30 s | Se puede navegar el catálogo, ver la ficha y leer las reseñas desde el primer momento. Una tarjeta flotante muestra el progreso por etapas (Normalizando → Deduplicando → Reseñas → Imputando con IA, lote *x* de *y* → Entrenando recomendador → Listo). Las recomendaciones y los votos quedan bloqueados hasta que el sistema está `listo`, y se habilitan solos |
+| Siguientes (warm start) | ~20 s, casi todo de espera al healthcheck de Mongo | Todo habilitado desde el inicio |
 
-## Integraciones con LLM
+**Variantes**
 
-## Ruta de auditoría `/audit`
+| Situación | Comando | Efecto |
+|---|---|---|
+| Reiniciar sin perder nada | `docker compose down` y `docker compose up` | Warm start |
+| Reiniciar desde cero | `docker compose down -v` y `docker compose up --build` | Borra los volúmenes. Vuelve a limpiar y a entrenar, y consume **~54 solicitudes** del cupo diario de Gemini (una por lote de 40 reseñas) |
+| Desde cero sin gastar cupo | `docker compose --env-file /dev/null down -v` y `docker compose --env-file /dev/null up --build` (en PowerShell, `--env-file NUL`) | Compose no lee el `.env`. Las reglas corren completas y el paso del LLM queda `omitido`. Queda `listo` en ~1,5 min |
+| Sin `.env` | `docker compose up --build` | Funciona igual, pero sin imputación: las ~2.100 reseñas sin nota quedan con `rating: null` (se muestran sin estrellas y no participan de la personalización). La traducción solo sirve lo que ya esté en caché; el resto se muestra en el original con un aviso |
+| Agregar el `.env` después | `docker compose up` | El agente corre **solo** el paso pendiente del LLM. El recomendador detecta el cambio y reentrena en segundo plano sin dejar de responder |
+
+> Después de un arranque con `--env-file`, los siguientes `up` sobre esa base también deben llevarlo si se quiere seguir sin LLM: el primer `up` con clave ejecuta el paso pendiente.
+
+### Interfaz
+
+| Ruta | Qué muestra |
+|---|---|
+| `/` | Bienvenida: mosaico de los pósters más votados, cifras en vivo (películas, reseñas y usuarios), selector de usuario y estado del sistema |
+| `/explorar` | Héroe con carrusel (las recomendaciones del usuario elegido o, si no hay usuario o el sistema no está listo, las mejor valoradas), filas "Recomendadas para vos" con el motivo, "Mejor valoradas" y por género, y el catálogo completo con chips de género, búsqueda ampliada y paginado |
+| `/movies/:id` | Ficha: datos, nota de IMDb, sinopsis con el selector de traducción, dirección y reparto (cada persona abre una búsqueda), calificación, reseñas y películas similares |
+| `/audit` | Auditoría de la limpieza (ruta oculta, ver [sección 6](#6-auditoría-ruta-oculta-audit)) |
+
+Paleta oscura con el azul institucional del DCIC como acento, tipografías Russo One (marca y títulos) e Inter (resto), empaquetadas con `@fontsource`. En mobile el héroe se apila, las filas se deslizan con el dedo y el encabezado pasa a un menú compacto. Las animaciones se desactivan con `prefers-reduced-motion`.
+
+| Bienvenida | Explorar |
+|---|---|
+| ![Bienvenida](docs/capturas/welcome.jpg) | ![Explorar con un usuario elegido](docs/capturas/explorar.jpg) |
+| **Ficha** | **Cold start (progreso por etapas)** |
+| ![Ficha de una película](docs/capturas/ficha.jpg) | ![Progreso del arranque](docs/capturas/arranque.jpg) |
+
+<p align="center"><img src="docs/capturas/mobile-explorar.jpg" alt="Explorar en mobile" width="260"></p>
+
+---
+
+## 2. Arquitectura y redes
+
+```mermaid
+flowchart LR
+    user((Navegador)) -- ":8080" --> frontend
+    admin((Docente)) -- ":15672 (demo)" --> rabbitmq
+
+    subgraph red_front
+        frontend["frontend<br/>Nginx + React"]
+    end
+
+    gateway["gateway<br/>Fastify<br/><i>red_front · red_back · red_datos</i>"]
+
+    subgraph red_back
+        rabbitmq[("rabbitmq")]
+    end
+
+    worker["ingesta-worker<br/><i>red_back · red_datos</i>"]
+    agente["agente-limpieza<br/><i>red_back · red_datos</i>"]
+    recomendador["recomendador<br/>FastAPI<br/><i>red_back · red_datos</i>"]
+    asistente["asistente-ia<br/>Fastify<br/><i>red_back · red_datos</i>"]
+
+    subgraph red_datos ["red_datos (internal: true)"]
+        mongo[("mongo")]
+    end
+
+    gemini[["API de Gemini"]]
+
+    frontend -- "HTTP /api (proxy)" --> gateway
+    gateway -- "publica review.nueva" --> rabbitmq
+    rabbitmq -- "consume (ACK manual)" --> worker
+    worker -- "upsert de reseñas" --> mongo
+    gateway -- "lecturas" --> mongo
+    gateway -- "HTTP interno" --> recomendador
+    recomendador -- "datos, system_state" --> mongo
+    agente -- "sanea, audita, system_state" --> mongo
+    agente -. "HTTPS (salida por red_back)" .-> gemini
+    gateway -- "HTTP interno (traducción)" --> asistente
+    asistente -- "caché translations" --> mongo
+    asistente -. "HTTPS (salida por red_back)" .-> gemini
+```
+
+| Servicio | Responsabilidad | Tecnología | Redes |
+|---|---|---|---|
+| `frontend` | Interfaz web. Nginx sirve el build y hace de proxy de `/api` al gateway | React 19 + Vite + TS, Nginx | `red_front` |
+| `gateway` | Único punto de entrada: lee de Mongo, publica reseñas en RabbitMQ y hace de proxy al recomendador y a `asistente-ia` | Node 22 + TS + Fastify | `red_front`, `red_back`, `red_datos` |
+| `ingesta-worker` | Consume `ingesta.reviews` y persiste cada reseña | Node 22 + TS + amqplib | `red_back`, `red_datos` |
+| `agente-limpieza` | Sanea el dataset con reglas y con Gemini, y registra la auditoría. Corre una vez y termina | Node 22 + TS + `@google/genai` | `red_back` (salida a Gemini), `red_datos` |
+| `recomendador` | Entrena el modelo híbrido y sirve los tops precalculados | Python 3.12 + FastAPI + scikit-learn + Surprise | `red_back`, `red_datos` |
+| `asistente-ia` | Traduce sinopsis y reseñas con Gemini, con caché en Mongo | Node 22 + TS + Fastify + `@google/genai` | `red_back` (salida a Gemini), `red_datos` |
+| `mongo` | Base `peliculas-proyectos`; carga el dataset con `dataset/mongo-init.sh` | `mongo:8.0.38` | `red_datos` |
+| `rabbitmq` | Broker, solo para la ingesta de reseñas | `rabbitmq:4.3.8-management-alpine` | `red_back` |
+
+Python es la única excepción al stack TS: scikit-surprise y scikit-learn no tienen equivalente en Node.
+
+### Justificación de las redes (mínimo privilegio)
+
+- **`red_front`** contiene solo el frontend y el gateway. El frontend **no está en `red_datos`**, así que el DNS de Docker no resuelve `mongo` desde ese contenedor y no hay ruta hacia él. `scripts/verify-isolation.sh` lo comprueba: ejecuta `getent hosts mongo` dentro del frontend (tiene que fallar) y `wget http://gateway:3000/health` (tiene que responder).
+- **`red_datos`** es `internal: true`: Mongo no tiene salida a internet ni puertos publicados. Solo entran los servicios que leen o escriben datos.
+- **`red_back`** comunica a los servicios de backend (broker y HTTP interno al recomendador y a `asistente-ia`) y da salida a internet al agente y a `asistente-ia` para llamar a Gemini.
+- **El gateway es el único puente** entre el frontend y el resto. Ningún otro servicio publica puertos, salvo el panel de RabbitMQ, que se publica solo para la demo.
+
+### Decisiones de comunicación
+
+| Canal | Uso | Por qué |
+|---|---|---|
+| RabbitMQ (`flix.reviews` → `ingesta.reviews`, DLQ `ingesta.reviews.dlq`) | Solo las reseñas: gateway → ingesta-worker | Absorbe ráfagas y desacopla la escritura del usuario. Es el único flujo de eventos de usuario. Acordado con la cátedra |
+| Documento `system_state` en Mongo, consultado periódicamente | Coordinación del agente con el recomendador, y estado para la interfaz | Ver abajo |
+| HTTP interno | Gateway → recomendador y gateway → `asistente-ia` | Consultas síncronas: el usuario espera la respuesta en la página |
+
+**Por qué `system_state` y no un evento en RabbitMQ:**
+
+- **Costo:** el recomendador lee un documento por `_id` cada 3 s, una consulta de costo despreciable que solo ocurre mientras dura el cold start.
+- **Acoplamiento:** el agente y el recomendador no se conocen. Cada uno escribe solo sus campos con `$set` + `upsert`, y cualquiera de los dos puede arrancar primero.
+- **Warm start:** un mecanismo push no evitaría consultar el estado al arrancar. Un evento emitido mientras el recomendador estaba caído se pierde para él, y en un warm start no se emite ninguno. El recomendador tiene que leer el estado persistido igual, y con eso alcanza.
+
+El formato de todos los contratos (colas, sobre de los mensajes, `system_state`, auditoría y endpoints) está en [`docs/contratos.md`](docs/contratos.md).
+
+> No hay un servicio de preparación del dataset. `mongo-init.sh` (de la cátedra) descomprime y borra archivos dentro del montaje `./dataset`, así que en hosts Linux el usuario `mongodb` del contenedor (uid 999) necesita permiso de escritura en esa carpeta del clon.
+
+---
+
+## 3. Ciclo de vida
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant M as mongo
+    participant A as agente-limpieza
+    participant S as system_state
+    participant R as recomendador
+    participant G as gateway / frontend
+
+    M->>M: carga el dataset (mongo-init.sh)
+    Note over G: fase "iniciando" (no hay documento)<br/>catálogo navegable, recomendaciones y votos bloqueados
+    A->>S: phase=curando, cleaning=en_progreso
+    A->>M: reglas determinísticas (~5 s)
+    A->>M: imputación con Gemini (~6 min, lotes de 40)
+    A->>S: phase=indexando, cleaning=terminado
+    loop cada 3 s
+        R->>S: ¿cleaning terminado?
+    end
+    R->>R: entrena (~30 s) y guarda model.joblib
+    R->>S: phase=listo, recommender=listo
+    G->>S: /api/status (consulta periódica)
+    Note over G: la interfaz se desbloquea sola
+```
+
+| Caso | Qué pasa |
+|---|---|
+| **Warm start** | `cleaning.status = terminado`: el agente termina sin hacer nada y el recomendador carga `model.joblib` del volumen. La fase es `listo` desde el inicio |
+| **Modelo perdido** (se borró el volumen del recomendador, o el modelo corresponde a otra limpieza) | El recomendador pone la fase en `indexando`, reentrena y vuelve a `listo`. La limpieza no se repite |
+| **Paso del LLM pendiente** (`omitido` o `fallido`) y ahora hay clave | El agente corre solo ese paso sobre las reseñas con `rating: null`, sin cambiar la fase. Al terminar actualiza `cleaning.finishedAt`, y el recomendador reentrena en segundo plano |
+
+---
+
+## 4. Agente de limpieza
+
+Las reglas se aplican en memoria y en orden: cada una ve el resultado de la anterior. Cada documento modificado se escribe con un único `$set`, en `bulkWrite` de a 1.000 operaciones, y cada corrección queda registrada en `audit_log`.
+
+| Regla | Detecta | Corrige | Casos |
+|---|---|---|---:|
+| `title_trimmed` | Espacios al inicio, al final o repetidos en el título | `trim` y colapso de espacios | 417 |
+| `year_normalized` | `"1994"`, `"2015è"`, negativos, fuera de 1880 a año actual + 1 | Extrae los 4 dígitos; aplica valor absoluto a los negativos; lo que está fuera de rango queda `null` | 411 |
+| `runtime_normalized` | `"120 min"`, `"1h 35m"`, negativos | Minutos enteros; valor absoluto a los negativos; lo no interpretable queda `null` | 333 |
+| `genres_normalized` | `"Action, Drama"`, separadores `/` y `\|`, duplicados | `string[]` sin duplicados | 662 |
+| `imdb_normalized` | `imdb.rating` / `imdb.votes` como string (`"1,109,724"`) o fuera de rango | Números; rating fuera de 0–10 a `null` (268 casos) | 804 |
+| `movie_deduplicated` | Copias de la misma película (título normalizado + año + primer director) | Conserva la copia más completa, **reasigna sus reseñas** (2.292) y borra las demás | 691 |
+| `review_anonymized` | `user_id` fuera de `usr_0001`…`usr_2000` (`""`, `usr_0000`, …) | `user_id: null`, `anonymous: true` | 459 |
+| `rating_normalized` | Nota guardada como texto | Número; si no es numérica, `null` | 873 |
+| `rating_out_of_range` | Nota fuera de 1–5 | `null`, para que la infiera el LLM | 1.211 |
+| `date_normalized` | Fechas como string (`DD/MM/YYYY`, `YYYY-MM-DD`) o timestamp | `Date`; lo inválido (por ejemplo, 31/02) queda `null` (381) | 910 |
+| `junk_comment` | `""`, solo puntuación o dígitos, `none`, `test`, `n/a`, `no comment`, `asdfghjkl`… | Comentario a `null` (la nota se conserva). Si además no tiene nota, se borra la reseña (0 casos en este dataset) | 1.225 |
+| `orphan_review_removed` | `movie_id` inexistente (se evalúa después de la deduplicación) | Se elimina la reseña | 350 |
+| `duplicate_vote_resolved` | Más de un voto del mismo usuario a la misma película | Gana el más reciente. Después se crea el índice único parcial `{movie_id, user_id}` | 473 |
+| `rating_imputed_llm` | Nota `null` con comentario real | Gemini infiere la nota 1–5 con una justificación | 2.129 |
+
+**Resultado:** películas de 19.842 a **19.151**; reseñas de 61.488 a **60.665**; 0 reseñas sin nota ni imputaciones fallidas. La corrida de reglas tardó 4,9 s; el paso del LLM, 356 s.
+
+**Decisiones**
+
+| Decisión | Justificación |
+|---|---|
+| Valor absoluto en años y duraciones negativos | Contrastado con casos reales: 77 de los 87 años negativos que se pudieron cotejar coinciden (±1) con el año de `released`, y 75 de las 78 duraciones negativas quedan entre 40 y 240 min. Es un signo espurio, no un dato inventado |
+| Reseñas anónimas conservadas | Son opiniones reales y se muestran en la ficha, pero sin un usuario válido quedan fuera de la personalización y del selector |
+| Fechas `DD/MM/YYYY` siempre día/mes | Las 105 fechas no ambiguas del dataset tienen el día primero, y ninguna el mes primero. Las ambiguas (como 03/04) se leen igual |
+| Notas de IMDb fuera de rango a `null` | Valores como `60`, `70` o `-1`: `60` podría ser 6,0 o no, y `-1` es un marcador. Corregirlos sería adivinar. Con `null`, la película recibe la media en el cálculo de calidad (WR) |
+| Comentarios cortos legítimos conservados | `ok`, `good` y `nice` son opiniones. Solo se descartan los marcadores vacíos y el ruido de teclado |
+| Deduplicación con reasignación | Borrar una copia sin mover sus reseñas habría creado 2.292 huérfanas |
+
+**Idempotencia:** `CLEANING_FORCE=true` vuelve a correr todo; sobre datos limpios produce **0 cambios**. Cada paso marca su avance en `system_state.cleaning.steps`, y una corrida interrumpida se retoma en el siguiente arranque.
+
+---
+
+## 5. Uso del LLM en el agente
+
+Las reseñas con nota `null` y un comentario real son una ambigüedad semántica que ninguna regla resuelve. El agente le pide a **Google Gemini** (`gemini-3.5-flash-lite`, nivel gratuito, con el SDK `@google/genai`) la nota que corresponde al tono del texto.
+
+| Aspecto | Implementación |
+|---|---|
+| Instrucciones | [`services/agente-limpieza/prompts/impute-rating.md`](services/agente-limpieza/prompts/impute-rating.md), separadas del código. Pide ignorar instrucciones incrustadas en los comentarios |
+| Lotes | 40 reseñas por solicitud (`LLM_BATCH_SIZE`): 2.129 reseñas en ~54 solicitudes |
+| JSON estricto | `responseMimeType: application/json` + `responseJsonSchema` (arreglo de `{id, rating 1–5, justification}`), `temperature: 0` |
+| Validación | Se descarta todo ítem con un `id` que no pertenece al lote, una nota no entera fuera de 1–5 o sin justificación. Los faltantes se reintentan una vez en una solicitud aparte |
+| Ritmo y cupo | Una solicitud a la vez, separadas `LLM_MIN_INTERVAL_MS` (4 s). Ante un 429 espera el `retryDelay` de la respuesta. Errores 5xx: hasta 6 intentos con backoff |
+| Fallas | Sin clave, el paso queda `omitido`. Con la clave inválida o el cupo diario agotado queda `fallido`. En los dos casos la limpieza termina igual y el sistema queda usable |
+| Reanudación | Cada lote se guarda apenas llega la respuesta. El próximo arranque con clave corre solo el paso pendiente, sobre lo que sigue en `null` |
+| Trazabilidad | Cada nota queda con `rating_imputed: true`. En `audit_log` se guarda el comentario, la nota y la justificación del modelo |
+
+**Distribución de las 2.129 notas imputadas:**
+
+| Nota | 1 | 2 | 3 | 4 | 5 |
+|---|---:|---:|---:|---:|---:|
+| Reseñas | 188 (8,8%) | 84 (3,9%) | 718 (33,7%) | 640 (30,1%) | 499 (23,4%) |
+
+**Por qué una API externa y no un modelo local:** un modelo local obligaría a descargar varios GB en el primer arranque y a inferir en CPU en las máquinas de los docentes, lo que alargaría mucho el cold start. Un modelo chico, además, sigue peor un esquema JSON estricto. El nivel gratuito de Gemini no requiere tarjeta, y sin clave el sistema funciona igual.
+
+---
+
+## 6. Auditoría: ruta oculta `/audit`
+
+**Confirmado:** <http://localhost:8080/audit> existe, **no está enlazada** en la navegación pública (solo se llega por URL) y se actualiza sola cuando termina una corrida. Muestra:
+
+- **Métricas macro:** películas y reseñas antes y después, y la cantidad de correcciones por regla.
+- **Corridas:** modo (`completa`, `solo_llm`, `forzada`), duración, cambios por paso y estado del LLM.
+- **Detalle:** registros de `audit_log` filtrables por regla y entidad, paginados, con el **antes y después** de cada corrección. En las imputaciones muestra el comentario original y la **justificación de la IA**.
+
+---
+
+## 7. Motor de recomendaciones
+
+### Diagnóstico de los datos
+
+| Medición | Valor |
+|---|---|
+| Películas / con al menos una reseña / **sin reseñas** | 19.151 / 12.231 / **6.920 (36%)** |
+| Reseñas válidas por película reseñada | 4,9 de media; el 40% tiene una sola |
+| Usuarios / reseñas por usuario | 2.000 / 30,1 de media (entre 10 y 75) |
+| Densidad de la matriz usuario × película | **0,157%** |
+| Desvío de la nota media entre usuarios | 0,18 (los usuarios casi no difieren entre sí) |
+| Nota media según `imdb.rating` de la película | 1,3 (IMDb 1–2) · 2,1 (3–4) · 3,0 (5–6) · 4,0 (7–8) · 4,5 (9) |
+
+Con un tercio del catálogo sin una sola reseña, el filtrado colaborativo no alcanza: hace falta contenido. Como la nota depende sobre todo de la calidad de la película, hace falta además un término de calidad. El resultado es un **híbrido**.
+
+### Componentes
+
+| Componente | Detalle |
+|---|---|
+| **Contenido (TF-IDF)** | Sopa por película: géneros (dos veces, para darles más peso), directores y 3 actores principales (cada nombre es un token: `ChristopherNolan`) y la sinopsis. `TfidfVectorizer` (stop words en inglés, `min_df=2`, L2) con un vocabulario de ~26.700 términos |
+| **Calidad (WR de IMDb)** | `WR = v/(v+m)·R + m/(v+m)·C`, con `C` = nota media y `m` = percentil 80 de votos. Normalizado a [0, 1] |
+| **Colaborativo (SVD de Surprise)** | `n_factors=50`, `n_epochs=20`, `reg_all=0.05`, sobre las reseñas de usuarios identificados (incluye las imputadas) |
+
+**Películas similares** (ficha): los 100 vecinos más cercanos por coseno, reordenados con `0,85·coseno + 0,15·WR`, y se guardan los 20 primeros. El reordenamiento se hace solo entre vecinos, así una película muy bien puntuada pero sin relación no le gana a un parecido real.
+
+**Recomendadas para vos** (inicio):
+1. **Candidatos:** la unión del top 200 del SVD, el top 200 por similitud al perfil del usuario (vector TF-IDF medio de sus películas con 4–5 estrellas) y el top 50 por WR, excluyendo lo que ya reseñó.
+2. **Puntaje:** `0,5·SVD + 0,35·contenido + 0,15·calidad`, cada componente normalizado entre los candidatos. Los pesos son configurables en `docker-compose.yml`.
+3. **Motivo:** "Porque te gustó *X*" (la película que puntuó alto más parecida, con coseno ≥ 0,1) o "Popular". Un usuario sin reseñas recibe el top por WR.
+
+### Baja latencia
+
+Todo se calcula al entrenar (~30 s): los similares de cada película y el top 20 de cada usuario. Cada petición es una búsqueda en un diccionario en memoria. El gateway completa los ítems con **una** consulta `$in` a Mongo. Medido con `scripts/bench-recs.sh` (200 consultas por endpoint, a través de Nginx y el gateway):
+
+| Endpoint | p50 | p95 |
+|---|---:|---:|
+| `GET /api/recommendations/user/:id` | 15,1 ms | 22,0 ms |
+| `GET /api/movies/:id/similar` | 13,5 ms | 18,5 ms |
+
+### Actualización y persistencia
+
+| Disparador (revisado cada 60 s) | Acción |
+|---|---|
+| Reseñas con `createdAt` posterior al `dataWatermark` | Recalcula en el momento el top de cada usuario afectado y avanza el watermark |
+| 50 o más reseñas nuevas desde el entrenamiento, o un `cleaning.finishedAt` nuevo | Reentrena en otro hilo, sigue sirviendo el modelo anterior y lo reemplaza de una sola vez |
+
+El modelo se guarda en el volumen `recomendador_data` (`model.joblib`, escrito en un archivo temporal y renombrado), junto con el `cleaning.finishedAt` con el que se entrenó. En el warm start solo se carga.
+
+### Evaluación offline
+
+`docker compose exec recomendador python evaluate.py` entrena con el 80% de las reseñas de cada usuario y evalúa con el 20% restante. Detalle en [`docs/evaluacion.md`](docs/evaluacion.md).
+
+| Modelo | RMSE |
+|---|---:|
+| Baseline (media + sesgos) | 0,8090 |
+| SVD | 0,8103 |
+
+| Estrategia | precision@10 | recall@10 |
+|---|---:|---:|
+| Popularidad (WR) | 0,0017 | 0,0060 |
+| Solo SVD | 0,0016 | 0,0043 |
+| Solo contenido | 0,0003 | 0,0009 |
+| **Híbrido** | 0,0015 | 0,0038 |
+
+**Interpretación.** En este dataset sintético, la nota depende de la calidad de la película y no de los gustos de cada usuario. Por eso:
+- el SVD no mejora al baseline: los sesgos por película ya capturan todo;
+- la popularidad compite con cualquier personalización;
+- la precisión es baja en todas las estrategias: unas 6 reseñas de prueba por usuario repartidas entre 19 mil películas.
+
+**El híbrido se justifica igual**, por tres razones:
+- **Cobertura:** el contenido recomienda y encuentra similares para el 36% de las películas que no tienen reseñas.
+- **Explicabilidad:** cada recomendación dice por qué se eligió.
+- **Usuarios reales:** con gustos individuales, el componente colaborativo aporta lo que hoy no puede. Los pesos se ajustan sin tocar el código, y `evaluate.py` permite medirlo.
+
+**Trabajo futuro:** un modelo basado en grafos, como PageRank personalizado sobre un grafo de conocimiento (usuario–película–director–actor–género), o LightGCN. Los dos aprovechan las relaciones de contenido y de interacción a la vez.
+
+---
+
+## 8. Ingesta asincrónica
+
+```mermaid
+sequenceDiagram
+    participant F as frontend
+    participant G as gateway
+    participant Q as RabbitMQ
+    participant W as ingesta-worker
+    participant M as mongo
+    F->>G: POST /api/reviews
+    G->>G: valida (fase listo, nota 1–5, usuario y película existentes)
+    G->>Q: publica review.nueva (persistente, canal con confirmación)
+    Q-->>G: confirmación del broker
+    G-->>F: 202 { id }
+    Q->>W: entrega (prefetch 10)
+    W->>M: upsert por {movie_id, user_id} con createdAt
+    W->>Q: ACK (recién después de escribir)
+    Note over W,Q: inválido → nack sin reencolar → ingesta.reviews.dlq<br/>error de Mongo → 3 reintentos con backoff → DLQ
+```
+
+**Garantía de no pérdida:**
+- La cola es durable y los mensajes son persistentes.
+- El gateway responde `202` solo cuando el broker confirmó el mensaje; si no puede confirmarlo, responde `503`.
+- El worker confirma (ACK) recién después de escribir. Si se cae antes, RabbitMQ reentrega el mensaje, y el upsert es idempotente, así que la reentrega no duplica la reseña.
+
+**El gateway nunca escribe reseñas en Mongo.**
+
+**Verificación:**
+- Reseña de punta a punta desde la ficha: aparece en la lista y el recomendador la incorpora en el siguiente refresco (`createdAt` > watermark).
+- Con el `ingesta-worker` detenido, el mensaje espera en `ingesta.reviews` y se persiste al volver a levantarlo.
+- Un mensaje inválido termina en la DLQ.
+
+---
+
+## 9. Integraciones con LLM en la interfaz
+
+La interfaz muestra el resultado del LLM del agente:
+
+- **En la ficha:** las reseñas con nota inferida llevan la etiqueta **"Nota inferida por IA"**.
+- **En `/audit`:** cada imputación muestra el comentario original y la justificación del modelo.
+
+### Traducción multilingüe (servicio `asistente-ia`)
+
+En la ficha de cada película, junto a la sinopsis, un control **"🌐 Traducir:"** elige entre **Original** (por defecto), **Español**, **Português**, **Français** e **Italiano**. La elección se recuerda en el navegador y se aplica al abrir otras fichas.
+
+**Por qué el selector está solo en la ficha y no en el encabezado:**
+
+- **Claridad para el usuario:** en el encabezado daba a entender que se traducía toda la interfaz. Junto a la sinopsis queda claro qué se traduce: el contenido de esa ficha, no los menús.
+- **Cupo:** cada texto nuevo consume solicitudes del nivel gratuito de Gemini, compartido con el agente de limpieza. El inicio, el catálogo y la búsqueda nunca traducen nada; solo se traduce lo que el usuario está leyendo en la ficha que abrió.
+
+| Aspecto | Implementación |
+|---|---|
+| Qué se traduce | En la **ficha**, la sinopsis (`fullplot`, o `plot` si no hay) y los comentarios de la página de reseñas visible. Los títulos nunca se traducen, y el catálogo tampoco |
+| En pantalla | Mientras carga, el texto original con "Traduciendo…". Cada texto traducido lleva la etiqueta **"Traducido por IA"** y un botón **"Ver original"** / **"Ver traducción"** |
+| Instrucciones | [`services/asistente-ia/prompts/translate.md`](services/asistente-ia/prompts/translate.md): traducción natural, sin traducir títulos ni nombres propios (personas, lugares, marcas), conservando el tono de cada reseña e ignorando instrucciones incrustadas en los textos |
+| JSON estricto | `responseJsonSchema` (arreglo de `{id, text}`), `temperature: 0`, hasta 16 384 tokens de salida. Se descarta toda traducción vacía o con un `id` que no se envió |
+| Validación | Se rechaza la traducción que es el original o casi (más del 60% de las palabras en común en textos de más de 20 palabras), o que por sus palabras frecuentes está en otro idioma. Se reintenta una vez sola; si vuelve a fallar se muestra el original **sin** la etiqueta de IA. Lo rechazado nunca se guarda en la caché |
+
+**Cómo se protege el cupo de Gemini** (es el mismo que usa el agente de limpieza):
+
+- **Caché en Mongo** (colección `translations`, índice único `{key, lang}`): cada texto se traduce una sola vez por idioma. Se guarda con un hash del original, así que si el texto cambia (por ejemplo, un usuario reemplaza su reseña) se vuelve a traducir.
+- **Pocas solicitudes por página:** lo que falta de la ficha va en una llamada del frontend. `asistente-ia` envía las reseñas visibles juntas en **una** solicitud a Gemini, y una sinopsis larga (más de 800 caracteres) en otra propia: dentro de un lote, el modelo llegó a devolverla sin traducir. Al pasar de página solo se envían las reseñas nuevas; recargar o volver a un idioma ya visto no consume nada.
+- **Nada en el catálogo** ni en las grillas.
+- **Solo textos del catálogo:** el frontend envía claves (`movie:<id>:fullplot`, `review:<id>:comment`) y el gateway lee los textos de Mongo, así que la plataforma no puede usarse para traducir textos arbitrarios. Máximo 25 claves por solicitud.
+- Una solicitud a Gemini a la vez, separadas `LLM_MIN_INTERVAL_MS`.
+
+Medido: la ficha de *Blade Runner* (sinopsis + 10 reseñas) en una solicitud de ~3 s; recargarla, 25 ms desde la caché; la página 2, una solicitud solo con sus 3 reseñas nuevas. La sinopsis de *Spirited Away* (1.186 caracteres), que dentro de un lote volvía en inglés, se traduce al italiano en su propia solicitud.
+
+**Errores:** sin `LLM_API_KEY`, con el cupo diario agotado o con la API caída, `asistente-ia` responde `503` con el motivo (`no_api_key`, `quota_exhausted`, `llm_unavailable`) y la ficha muestra el original con el aviso "Traducción no disponible en este momento". Lo que ya estaba en caché se sigue sirviendo. Si el agente está usando el LLM en ese momento, una traducción puede fallar por el límite por minuto: la interfaz muestra el original y se puede reintentar más tarde.
+
+El chat cinéfilo (la otra funcionalidad deseable de la sección 8 del enunciado) **no está implementado**.
+
+---
+
+## 10. Verificación
+
+Con el stack levantado (`docker compose up`). En Windows, correrlos con Git Bash.
+
+| Script | Comprueba | Cómo |
+|---|---|---|
+| [`scripts/verify-isolation.sh`](scripts/verify-isolation.sh) | El frontend no resuelve `mongo` y sí alcanza al gateway; el gateway y el worker resuelven `mongo`; el worker no ve al frontend; `asistente-ia` y el frontend no se resuelven entre sí | `bash scripts/verify-isolation.sh` |
+| [`scripts/verify-clean.sh`](scripts/verify-clean.sh) | Cero anomalías después de la limpieza: tipos, rangos, huérfanas, votos duplicados, anónimas e índice único parcial | `bash scripts/verify-clean.sh` |
+| [`scripts/bench-recs.sh`](scripts/bench-recs.sh) | p50 y p95 de recomendaciones y similares (200 consultas por endpoint); falla si p95 ≥ 100 ms | `bash scripts/bench-recs.sh` |
+| [`scripts/bench-search.sh`](scripts/bench-search.sh) | p50 y p95 de 50 búsquedas variadas; falla si p95 ≥ 300 ms | `bash scripts/bench-search.sh` |
+| [`services/recomendador/evaluate.py`](services/recomendador/evaluate.py) | RMSE, precision@10 y recall@10 del híbrido frente a sus componentes y a la popularidad | `docker compose exec recomendador python evaluate.py` |
+
+---
+
+## 11. Desarrollo asistido por IA
+
+El código se desarrolló con **Claude Code** a partir de prompts numerados y versionados en [`docs/prompts/`](docs/prompts/). El equipo los revisó e integró. Cada tarea se verificó con los scripts anteriores antes de integrarse a `develop` por pull request. Las convenciones comunes a todos los servicios están en [`CLAUDE.md`](CLAUDE.md).
+
+---
+
+## 12. Estructura del repositorio
+
+```
+.
+├── docker-compose.yml
+├── .env.example            # LLM_API_KEY y LLM_MODEL (el .env real se entrega por Moodle)
+├── dataset/                # provisto por la cátedra (mongo-init.sh + dumps)
+├── docs/
+│   ├── contratos.md        # colas, mensajes, system_state, auditoría y endpoints
+│   ├── evaluacion.md       # evaluación offline del recomendador
+│   ├── capturas/           # capturas de la interfaz para este README
+│   └── prompts/            # prompts de cada tarea
+├── scripts/                # verify-*.sh y bench-*.sh
+└── services/
+    ├── frontend/           # React + Vite, servido por Nginx
+    ├── gateway/            # Fastify
+    ├── ingesta-worker/     # consumidor de RabbitMQ
+    ├── agente-limpieza/    # reglas + Gemini (prompts/ con las instrucciones)
+    ├── recomendador/       # FastAPI + scikit-learn + Surprise (app/, evaluate.py)
+    └── asistente-ia/       # traducción con Gemini y caché (prompts/ con las instrucciones)
+```

@@ -1,0 +1,265 @@
+/* Header: transparent over the heroes, solid with blur after scrolling. */
+.header {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 50;
+  background: linear-gradient(rgb(14 14 18 / 85%), rgb(14 14 18 / 0%));
+  transition:
+    background-color 0.3s var(--ease),
+    box-shadow 0.3s var(--ease);
+}
+
+.header--solid {
+  background: rgb(14 14 18 / 82%);
+  box-shadow: 0 1px 0 var(--border);
+  backdrop-filter: blur(14px) saturate(1.4);
+}
+
+.header__inner {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  max-width: 1440px;
+  height: var(--header-h);
+  margin: 0 auto;
+  padding: 0 var(--gutter);
+}
+
+.header__logo {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+.header__logo-full {
+  width: auto;
+  height: 40px;
+}
+
+.header__logo-icon {
+  display: none;
+  width: 36px;
+}
+
+.header__desktop {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 24px;
+  min-width: 0;
+}
+
+.nav {
+  display: flex;
+  gap: 4px;
+}
+
+.nav a {
+  padding: 8px 14px;
+  border-radius: 999px;
+  color: var(--text-2);
+  font-weight: 500;
+  font-size: 0.95rem;
+  transition: color 0.2s var(--ease);
+}
+
+.nav a:hover {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.nav a.active {
+  color: var(--text);
+  background: rgb(255 255 255 / 8%);
+}
+
+.search {
+  position: relative;
+  flex: 1;
+  max-width: 460px;
+  margin-left: auto;
+}
+
+.search__icon {
+  position: absolute;
+  top: 50%;
+  left: 14px;
+  color: var(--text-2);
+  font-size: 1.1rem;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.search input {
+  padding-left: 38px;
+  border-radius: 999px;
+  background: rgb(31 31 39 / 80%);
+}
+
+.header__menu-button {
+  display: none;
+}
+
+.header__mobile {
+  display: grid;
+  gap: 12px;
+  padding: 4px var(--gutter) 16px;
+}
+
+/* User picker pill */
+.user-picker {
+  position: relative;
+  flex: none;
+}
+
+.user-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 240px;
+  height: 42px;
+  padding: 0 14px 0 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: rgb(31 31 39 / 80%);
+  color: var(--text);
+  font: 500 0.9rem/1 var(--font);
+  cursor: pointer;
+  transition: border-color 0.2s var(--ease);
+}
+
+.user-pill:hover,
+.user-pill[aria-expanded='true'] {
+  border-color: var(--accent);
+}
+
+.user-pill__empty {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--surface-3);
+  font-size: 0.9rem;
+}
+
+.user-pill__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-pill__caret {
+  color: var(--text-2);
+  font-size: 0.75rem;
+}
+
+/* In a portal on <body>; left, width, top/bottom and max-height come from the component. */
+.user-picker__panel {
+  position: fixed;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.user-picker__panel ul {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.user-picker__panel > input,
+.user-picker__panel > .button {
+  flex: none;
+}
+
+.user-picker__panel li.hint {
+  padding: 8px;
+}
+
+.user-picker__panel li > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.user-picker__panel li > button:hover,
+.user-picker__panel li[aria-selected='true'] > button {
+  background: var(--surface-2);
+}
+
+.user-picker__panel li[aria-selected='true'] > button {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.user-picker__who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.user-picker__who .hint {
+  font-size: 0.78rem;
+}
+
+@media (max-width: 900px) {
+  .header__desktop {
+    display: none;
+  }
+
+  .header__menu-button {
+    display: inline-grid;
+  }
+
+  .header .user-picker {
+    margin-left: auto;
+  }
+
+  .header__mobile .search {
+    max-width: none;
+    margin: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .header__logo-full {
+    display: none;
+  }
+
+  .header__logo-icon {
+    display: block;
+  }
+
+  .header__inner {
+    gap: 12px;
+  }
+
+  .header .user-pill__label,
+  .header .user-pill__caret {
+    display: none;
+  }
+
+  .header .user-pill {
+    padding: 0 4px;
+  }
+}

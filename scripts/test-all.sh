@@ -6,7 +6,7 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.."
 
-SERVICES=(agente-limpieza gateway ingesta-worker recomendador)
+SERVICES=(agente-limpieza asistente-ia gateway ingesta-worker recomendador)
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 start=$(date +%s)
@@ -19,7 +19,7 @@ for service in "${SERVICES[@]}"; do
   # like in docker-compose.yml.
   extra=()
   case "$service" in
-    gateway) extra=(--build-context catalog-search=packages/catalog-search) ;;
+    asistente-ia | gateway) extra=(--build-context catalog-search=packages/catalog-search) ;;
   esac
   # --no-cache-filter runs the tests again even if nothing changed; cacheonly exports no image.
   # ${extra[@]+...} keeps an empty array from failing under `set -u` in bash 3.2 (macOS).

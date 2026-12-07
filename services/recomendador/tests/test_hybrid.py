@@ -7,7 +7,7 @@ import pytest
 from app.collaborative import from_svd, train_svd
 from app.config import HybridWeights, SvdParams
 from app.content import build_content, min_max, weighted_rating
-from app.hybrid import popular, recommend
+from app.hybrid import popular, recommend as hybrid_recommend
 
 MOVIES = pd.DataFrame(
     [
@@ -25,11 +25,17 @@ MOVIES = pd.DataFrame(
 WEIGHTS = HybridWeights(svd=0.5, content=0.35, quality=0.15)
 
 
+def recommend(*args, **kwargs):
+    """The hybrid without the MMR rerank (λ = 1): scores in descending order (MMR: test_diversity.py)."""
+    return hybrid_recommend(*args, mmr_lambda=1.0, **kwargs)
+
+
 class FixedScores:
     """Stands in for the SVD part: the same predicted rating for every user."""
 
     def __init__(self, scores: list[float]):
         self._scores = np.array(scores)
+        self.reviewed = np.ones(len(scores), dtype=bool)
 
     def scores(self, user_id: str) -> np.ndarray:
         return self._scores
@@ -63,7 +69,7 @@ def test_min_max_scales_to_unit_range_and_handles_constants():
 
 def test_user_without_reviews_gets_the_popular_fallback(content):
     result = recommend(content, FixedScores([5.0] * 6), WEIGHTS, "usr_0001", ratings())
-    assert result == popular(content, 20)
+    assert result == popular(content, 1.0, 20)
     assert [item["reason"] for item in result] == [{"type": "popular"}] * 6
     # Best weighted rating first.
     assert result[0]["movieId"] == "inception"
@@ -72,7 +78,7 @@ def test_user_without_reviews_gets_the_popular_fallback(content):
 
 def test_reviews_of_movies_outside_the_catalog_also_fall_back(content):
     result = recommend(content, FixedScores([5.0] * 6), WEIGHTS, "usr_0001", ratings(("deleted-movie", 5)))
-    assert result == popular(content, 20)
+    assert result == popular(content, 1.0, 20)
 
 
 def test_reviewed_movies_are_never_recommended(content):
@@ -117,7 +123,8 @@ def test_each_weight_drives_the_ranking_on_its_own(content, weights, first):
 def test_reason_names_the_liked_movie_that_explains_the_recommendation(content):
     result = recommend(content, FixedScores([3.0] * 6), WEIGHTS, "usr_0001", ratings(("inception", 5), ("before-sunrise", 1)))
     reasons = {item["movieId"]: item["reason"] for item in result}
-    assert reasons["interstellar"] == {"type": "porque_te_gusto", "movieId": "inception"}
+    # Same SVD score for all: the content part lifts Interstellar, which shares its director with Inception.
+    assert reasons["interstellar"] == {"type": "mismo_director", "movieId": "inception", "director": "Christopher Nolan"}
     # Only movies rated 4–5 explain a recommendation: nothing is "because you liked" Before Sunrise.
     assert all(reason.get("movieId") != "before-sunrise" for reason in reasons.values())
 

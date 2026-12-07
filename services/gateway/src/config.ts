@@ -21,5 +21,6 @@ export const config = {
   rabbitmqUrl: requireEnv('RABBITMQ_URL'),
   recommenderUrl: requireEnv('RECOMMENDER_URL'),
   assistantUrl: requireEnv('ASISTENTE_IA_URL'),
+  chatMaxPerMinute: requirePositiveInt('CHAT_MAX_PER_MINUTE'),
   logLevel: process.env.LOG_LEVEL ?? 'info',
 };

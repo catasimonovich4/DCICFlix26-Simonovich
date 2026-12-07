@@ -264,7 +264,7 @@ Mensajes persistentes (`deliveryMode: 2`), `contentType: application/json`:
 
 ## HTTP — recomendador (interno, `red_back`)
 
-Base: `http://recomendador:8000`. Solo lo llama el gateway.
+Base: `http://recomendador:8000`. Lo llaman el gateway y las herramientas `get_recommendations` y `get_similar` del chat de `asistente-ia`.
 
 | Método y ruta | Respuesta |
 |---|---|
@@ -318,6 +318,7 @@ Base: `http://asistente-ia:3100`. Solo lo llama el gateway.
 |---|---|
 | `GET /health` | `200 {"status": "ok"}` desde que arranca el servidor |
 | `POST /translate` | Cuerpo `{"lang", "items": [{"key", "text"}]}`. `200 {"items": [{"key", "text", "cached"}]}` |
+| `POST /chat` | Asistente cinéfilo, ver [abajo](#post-chat-asistente-cinéfilo). `200` con NDJSON |
 
 - `lang`: `es`, `pt`, `fr` o `it` (los originales están en inglés). `items`: de 1 a 25, `key` de hasta 200 caracteres y `text` de 1 a 10 000. Un cuerpo inválido responde `400`.
 - Las claves con traducción vigente en `translations` salen de la caché (`cached: true`). Un texto que ya está en el idioma pedido (por ejemplo, una reseña nueva escrita en español) no se envía al LLM.
@@ -325,6 +326,54 @@ Base: `http://asistente-ia:3100`. Solo lo llama el gateway.
 - **Validación** de cada traducción antes de mostrarla o guardarla. Se rechaza si falta, si es el original (mismas palabras, sin contar puntuación ni mayúsculas), si en un texto de más de 20 palabras comparte más del 60% de las palabras del original, o si sus palabras frecuentes indican otro idioma.
 - Una traducción rechazada se reintenta **una vez**, sola y con una consigna que avisa que volvió sin traducir (con temperatura 0,4: a temperatura 0 la misma entrada da la misma respuesta). Si vuelve a fallar, la clave **no aparece** en la respuesta: el cliente muestra el original sin la etiqueta de IA y se intenta de nuevo en la próxima llamada. Las claves repetidas se responden una vez.
 - `503 {"error": "translation_unavailable", "reason", "message"}` cuando hay algo que traducir y no se puede: `reason` es `no_api_key` (falta `LLM_API_KEY`), `quota_exhausted` (cupo diario agotado), `rate_limited` (el límite por minuto siguió rechazando la solicitud hasta agotar el tiempo disponible), `llm_unavailable` (la API falla, no responde en ~50 s o no devolvió ninguna traducción válida) o `mongo_unavailable`. Sin clave, lo que ya está en caché se sigue sirviendo con `200`.
+
+### `POST /chat`: asistente cinéfilo
+
+Cuerpo (`400` si no cumple):
+
+```json
+{
+  "messages": [
+    { "role": "user", "content": "¿Qué tienen en común Inception e Interstellar?" }
+  ],
+  "userId": "usr_0003",
+  "movieId": "573a13a3f29313caabd0e371"
+}
+```
+
+- `messages`: de 1 a 10 turnos (`role`: `user` o `assistant`; `content` de 1 a 1000 caracteres). El último es la pregunta. El servidor no guarda estado: el historial lo manda la interfaz en cada mensaje.
+- `userId` (opcional, `usr_NNNN`): el usuario elegido en la interfaz. Solo para él funcionan `get_user_history` y `get_recommendations`.
+- `movieId` (opcional): la ficha abierta. "Esta película" se refiere a ella.
+
+El usuario y la película (con su nombre y título, leídos de Mongo) se agregan a las instrucciones del sistema ([`prompts/chat.md`](../services/asistente-ia/prompts/chat.md)).
+
+**Rondas.** Usa *function calling* de Gemini: el modelo decide qué herramientas pedir y `asistente-ia` las ejecuta. Como máximo **3 rondas de herramientas** por mensaje (cada ronda es una solicitud a Gemini, con todas las herramientas que pidió juntas, hasta 6). Si después de la tercera sigue pidiendo, una última solicitud sin herramientas (`functionCallingConfig.mode: NONE`) lo obliga a responder con lo que tiene. Un mensaje cuesta entre **1 y 4 solicitudes**. Todas comparten el presupuesto de ~50 s y la cola del cliente de Gemini (una solicitud a la vez, separadas `LLM_MIN_INTERVAL_MS`).
+
+**Herramientas** (declaraciones en [`prompts/chat-tools.json`](../services/asistente-ia/prompts/chat-tools.json)). Solo leen. Un problema (id inválido, usuario ajeno, recomendador caído) vuelve al modelo como `{ "error": "..." }`, no corta la conversación.
+
+| Herramienta | Devuelve |
+|---|---|
+| `search_movies({ query?, genre?, year_from?, year_to?, director?, actor?, limit })` | `{ total, movies: [{ id, title, year, genres, directors, cast (4), imdbRating, plot }] }`, hasta 15 (default 8). Misma relevancia que la búsqueda del gateway ([Búsqueda del catálogo](#búsqueda-del-catálogo)), más los filtros, que se cumplen todos. `genre` es un `enum` con los géneros del catálogo. Sin ningún criterio, `error` |
+| `get_movie({ id })` | La ficha (`title`, `year`, `runtime`, `rated`, `genres`, `directors`, `writers`, `cast`, `countries`, `languages`, `released`, `awards`, `imdbRating`, `imdbVotes`, `metacritic`, `plot`, `fullplot` hasta 1500 caracteres) y `reviews: { count, averageRating, representative }`: las reseñas con comentario y nota de mejor, del medio y de peor nota (comentarios hasta 300 caracteres) |
+| `get_person({ name })` | `{ matchedNames, total, movies: [{ id, title, year, roles: ["director" \| "cast"], imdbRating }] }`: las 25 más votadas donde el nombre (subcadena, al menos 3 letras) aparece en `directors` o `cast`, ordenadas por año |
+| `get_user_history({ user_id })` | `{ userId, userName, total, reviews: [{ movieId, title, year, genres, rating, comment }] }`: hasta 30, de mejor a peor nota y, a igual nota, las más recientes. `error` si `user_id` no es el `userId` del cuerpo |
+| `get_recommendations({ user_id })` | `{ recommendations: [{ id, title, year, genres, imdbRating, reason: { type, becauseOf?, director?, actor? } }] }`: el top 10 del recomendador con el motivo y el título de la película de referencia. Mismo control de usuario |
+| `get_similar({ movie_id })` | `{ similar: [{ id, title, year, genres, imdbRating }] }`: 10 similares del recomendador |
+
+Nunca devuelven `user_email`.
+
+**Películas en la respuesta.** Cada película del catálogo que el modelo menciona va como `[[movie:<id>|Título]]`. Antes de responder, todos los `id` se buscan en `movies` con una sola consulta `$in`: los que existen quedan (en minúscula) y los inexistentes o mal formados se reemplazan por el título en texto plano.
+
+**Respuesta: NDJSON** (`application/x-ndjson`, una línea JSON por evento), para que la interfaz muestre qué está haciendo:
+
+```
+{"type":"tool","name":"get_person"}
+{"type":"reply","reply":"…[[movie:573a1398f29313caabceb2b3|My Neighbor Totoro]]…","movies":[{"id":"573a1398f29313caabceb2b3","title":"My Neighbor Totoro","year":1988,"poster":"https://…"}],"toolsUsed":["get_person"]}
+```
+
+- `tool`: una por herramienta, cuando empieza a ejecutarse.
+- `reply`: la última línea. `movies`: las mencionadas que existen, en orden de aparición y sin repetir. `toolsUsed`: los nombres, sin repetir.
+- **Errores:** si el modelo falla antes de la primera línea, `503 {"error": "chat_unavailable", "reason", "message"}`, con los mismos `reason` que `/translate` (`no_api_key`, `quota_exhausted`, `rate_limited`, `llm_unavailable`, `mongo_unavailable`). Si falla después (el `200` ya se envió), la última línea es `{"type": "error", "error": "chat_unavailable", "reason", "message"}`. Una respuesta vacía del modelo cuenta como `llm_unavailable`.
 
 ## HTTP — gateway (público, vía Nginx del frontend)
 
@@ -340,6 +389,7 @@ Base: `http://asistente-ia:3100`. Solo lo llama el gateway.
 | `GET /api/recommendations/user/:userId?limit=` | `200 [<ítem>]` con `reason` (`limit` 1–20, default 20); `404 {"error": "not_found"}` si el usuario no existe |
 | `GET /api/movies/:id/similar?limit=` | `200 [<ítem>]` sin `reason` (`limit` 1–20, default 12); `404 {"error": "not_found"}` si la película no existe |
 | `POST /api/translate` | Cuerpo `{"lang", "keys": ["movie:<id>:fullplot", "review:<id>:comment", ...]}` (`lang`: `es`, `pt`, `fr` o `it`; de 1 a 25 claves con el formato de [`translations`](#mongo--caché-de-traducciones-translations)). El gateway lee los textos de Mongo (las claves sin texto se omiten) y los envía a `asistente-ia`. `200 {"items": [{"key", "text", "cached"}]}`, `400` si el cuerpo es inválido, `503` con el cuerpo de `asistente-ia` si este no puede traducir, `503 {"error": "translation_unavailable", "reason": "service_unavailable"}` si no responde y `503 {"error": "mongo_unavailable"}`. Funciona en cualquier fase |
+| `POST /api/chat` | Ver [Chat](#chat-post-apichat). Solo con la fase `listo` |
 | `GET /api/audit/summary` | `200` con el documento `audit_summary` (sin `_id`); `404 {"error": "no_summary"}` si todavía no hay |
 | `GET /api/audit/records?rule=&entity=&page=&pageSize=` | `200 {"items": [<audit_log>], "page", "pageSize", "total"}`, ordenado por `_id`. `rule` y `entity` son opcionales; `page` ≥ 1 (default 1); `pageSize` 1–50 (default 50). Un valor inválido responde `400` |
 
@@ -359,6 +409,15 @@ Cada ítem completa la respuesta del recomendador con **una sola** consulta `$in
 
 Las dos rutas devuelven el header `Server-Timing` con `recommender`, `mongo` y `total` (ms). Si falla la consulta a Mongo responden `503 {"error": "mongo_unavailable"}`.
 
+### Chat (`POST /api/chat`)
+
+Valida el cuerpo, aplica un límite por cliente y reenvía el stream NDJSON de [`asistente-ia`](#post-chat-asistente-cinéfilo) tal cual (con `X-Accel-Buffering: no`, para que Nginx pase cada línea apenas llega).
+
+- **Mismo cuerpo que `POST /chat`.** `400 {"error": "invalid_chat", "message"}` si no hay entre 1 y 10 mensajes, si alguno no tiene `role` `user`/`assistant` o su texto (sin espacios en los extremos) no tiene entre 1 y 1000 caracteres, si el último no es del usuario, si `userId` está fuera de `usr_0001`–`usr_2000` o si `movieId` no es una película existente. Los textos se reenvían sin los espacios de los extremos.
+- **Fase:** `503 {"error": "not_ready", "message", "phase"}` mientras la fase no es `listo`: el chat no compite por el cupo de Gemini con la imputación del agente.
+- **Límite por cliente:** `CHAT_MAX_PER_MINUTE` mensajes (default 8) por minuto y dirección IP, en ventana deslizante. La IP sale de `X-Real-IP`, que pone Nginx (la del socket es siempre la de Nginx). Al superarlo: `429 {"error": "too_many_requests", "message", "retryAfter"}` con el header `Retry-After` (segundos). Los mensajes inválidos no cuentan.
+- **Errores de `asistente-ia`:** su `503` se reenvía con el mismo cuerpo; si no responde, `503 {"error": "chat_unavailable", "reason": "service_unavailable"}`. Timeout: 55 s.
+
 ### Búsqueda del catálogo
 
 `search` es un solo texto que se busca, sin distinguir mayúsculas y como subcadena literal (los caracteres especiales no tienen significado), en `title`, `directors`, `cast` y `genres`; si son 4 dígitos, también coincide con `year`.
@@ -366,7 +425,9 @@ Las dos rutas devuelven el header `Server-Timing` con `recommender`, `mongo` y `
 - **Orden:** primero las coincidencias en el título, después en director o reparto, después en género o año; dentro de cada grupo, por `imdb.votes` descendente (y `_id`).
 - **Motivo:** cada ítem que no coincidió por el título trae `match: { "field": "director" | "cast" | "genre" | "year", "value": "Christopher Nolan" }` (el primer director, actor, género o año que coincidió).
 
-**Enfoque: índice en memoria en el gateway.** Al conectarse a Mongo, el gateway lee de `movies` solo los campos que se buscan o se devuelven (unos pocos MB para ~19 mil películas) y resuelve cada búsqueda recorriéndolos en memoria.
+**Enfoque: índice en memoria.** La lógica está en el paquete [`packages/catalog-search`](../packages/catalog-search), que comparten el gateway y la herramienta `search_movies` del chat (cada uno con su propio índice). En el paquete, además del texto, hay filtros por género (exacto, sin distinguir mayúsculas), rango de años, director y actor (subcadenas); el gateway usa solo el de género.
+
+**Índice en el gateway.** Al conectarse a Mongo, el gateway lee de `movies` solo los campos que se buscan o se devuelven (unos pocos MB para ~19 mil películas) y resuelve cada búsqueda recorriéndolos en memoria.
 
 - Un `$or` de expresiones regulares sin ancla y sin distinguir mayúsculas no puede aprovechar índices B-tree: medido en Mongo, con el orden por relevancia calculado en una agregación, tardaba de 105 a 445 ms por consulta (recorre los documentos completos, con `fullplot`, `tomatoes`, etc.).
 - Un índice de texto no encuentra subcadenas (`matri`), no exige todas las palabras (`tom hanks` traería cualquier "tom") y ordena por su propio puntaje, no por el criterio de arriba.

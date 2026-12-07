@@ -1,5 +1,10 @@
+# packages/catalog-search comes in as the additional build context "catalog-search"
+# (docker-compose.yml, scripts/test-all.sh). The repo layout is kept under /repo so the
+# "file:../../packages/catalog-search" dependency resolves the same as in a clone.
 FROM node:22.23.5-alpine3.24 AS build
-WORKDIR /app
+WORKDIR /repo/services/gateway
+COPY --from=catalog-search package.json tsconfig.json /repo/packages/catalog-search/
+COPY --from=catalog-search src /repo/packages/catalog-search/src
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY tsconfig.json ./
@@ -13,15 +18,19 @@ COPY test ./test
 RUN npm test
 
 FROM node:22.23.5-alpine3.24 AS prod-deps
-WORKDIR /app
+WORKDIR /repo/services/gateway
+COPY --from=catalog-search package.json /repo/packages/catalog-search/
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
 FROM node:22.23.5-alpine3.24
 ENV NODE_ENV=production
-WORKDIR /app
-COPY --from=prod-deps /app/node_modules ./node_modules
-COPY --from=build /app/dist ./dist
+WORKDIR /repo/services/gateway
+# node_modules/catalog-search is a symlink to this folder.
+COPY --from=build /repo/packages/catalog-search/package.json /repo/packages/catalog-search/
+COPY --from=build /repo/packages/catalog-search/dist /repo/packages/catalog-search/dist
+COPY --from=prod-deps /repo/services/gateway/node_modules ./node_modules
+COPY --from=build /repo/services/gateway/dist ./dist
 COPY package.json ./
 USER node
 CMD ["node", "dist/index.js"]

@@ -11,6 +11,7 @@ export default defineConfig({
       RABBITMQ_URL: 'amqp://unused:5672',
       RECOMMENDER_URL: 'http://unused:8000',
       ASISTENTE_IA_URL: 'http://unused:3100',
+      CHAT_MAX_PER_MINUTE: '8',
       LOG_LEVEL: 'silent',
     },
   },

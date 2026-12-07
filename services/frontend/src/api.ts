@@ -243,3 +243,64 @@ export async function postTranslate(lang: TargetLang, keys: string[], signal?: A
   if (!response.ok) throw await toApiError(response);
   return ((await response.json()) as { items: TranslatedText[] }).items;
 }
+
+// Chat with the film assistant (docs/contratos.md, POST /api/chat).
+export interface ChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface ChatRequest {
+  messages: ChatTurn[];
+  userId?: string;
+  movieId?: string;
+}
+
+export interface ChatMovie {
+  id: string;
+  title: string;
+  year: number | null;
+  poster: string | null;
+}
+
+export interface ChatReply {
+  reply: string;
+  movies: ChatMovie[];
+  toolsUsed: string[];
+}
+
+type ChatEvent =
+  | { type: 'tool'; name: string }
+  | ({ type: 'reply' } & ChatReply)
+  | { type: 'error'; reason?: string; message?: string };
+
+/**
+ * Sends the conversation and reads the NDJSON answer: `onTool` gets each tool the assistant starts
+ * using, the promise resolves with the reply. Errors (also one that arrives mid-stream) are ApiErrors.
+ */
+export async function postChat(request: ChatRequest, onTool: (name: string) => void, signal?: AbortSignal): Promise<ChatReply> {
+  const response = await fetch('/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+    signal,
+  });
+  if (!response.ok || !response.body) throw await toApiError(response);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    buffer += value ?? '';
+    let newline: number;
+    while ((newline = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      if (!line) continue;
+      const event = JSON.parse(line) as ChatEvent;
+      if (event.type === 'tool') onTool(event.name);
+      else if (event.type === 'reply') return { reply: event.reply, movies: event.movies, toolsUsed: event.toolsUsed };
+      else throw new ApiError(503, event.message ?? 'El asistente no pudo responder.', event.reason ?? null);
+    }
+    if (done) throw new ApiError(503, 'La respuesta del asistente se cortó.', 'service_unavailable');
+  }
+}

@@ -279,6 +279,7 @@ La escribe y la lee solo `asistente-ia`. Un documento por texto e idioma:
 ```
 
 - **Índice único** `key_1_lang_1_unique`: `{ key: 1, lang: 1 }`. Lo crea `asistente-ia` al conectarse.
+- Solo se guardan traducciones que pasaron la validación (ver abajo). Al arrancar, `asistente-ia` lee los originales (`plot`, `fullplot`, `comment`) y borra las entradas que no la pasan, por ejemplo las que son el original sin traducir. Informa en el log cuántas revisó y borró, y por qué motivo.
 - Una entrada es válida solo si su `sourceHash` coincide con el hash del texto actual; si no, se vuelve a traducir y se reemplaza (upsert por `{ key, lang }`).
 - Formato de `key`: `movie:<id>:plot`, `movie:<id>:fullplot` o `review:<id>:comment` (`<id>`: ObjectId en hexadecimal).
 
@@ -292,8 +293,10 @@ Base: `http://asistente-ia:3100`. Solo lo llama el gateway.
 | `POST /translate` | Cuerpo `{"lang", "items": [{"key", "text"}]}`. `200 {"items": [{"key", "text", "cached"}]}` |
 
 - `lang`: `es`, `pt`, `fr` o `it` (los originales están en inglés). `items`: de 1 a 25, `key` de hasta 200 caracteres y `text` de 1 a 10 000. Un cuerpo inválido responde `400`.
-- Las claves con traducción vigente en `translations` salen de la caché (`cached: true`). **Todas** las demás van al LLM en **una sola** solicitud y se guardan en la caché (`cached: false`).
-- Las claves que el modelo no devolvió bien (vacías o con un id que no se envió) **no aparecen** en la respuesta: el cliente sigue mostrando el original y se reintentan en la próxima llamada. Las claves repetidas se responden una vez.
+- Las claves con traducción vigente en `translations` salen de la caché (`cached: true`). Un texto que ya está en el idioma pedido (por ejemplo, una reseña nueva escrita en español) no se envía al LLM.
+- Las demás van al LLM (`cached: false`): cada texto de más de 800 caracteres (en general el `fullplot`) en una solicitud propia, y todos los cortos juntos en **una sola** solicitud. Salida acotada a 16 384 tokens; si el modelo la corta, se registra en el log.
+- **Validación** de cada traducción antes de mostrarla o guardarla. Se rechaza si falta, si es el original (mismas palabras, sin contar puntuación ni mayúsculas), si en un texto de más de 20 palabras comparte más del 60% de las palabras del original, o si sus palabras frecuentes indican otro idioma.
+- Una traducción rechazada se reintenta **una vez**, sola y con una consigna que avisa que volvió sin traducir (con temperatura 0,4: a temperatura 0 la misma entrada da la misma respuesta). Si vuelve a fallar, la clave **no aparece** en la respuesta: el cliente muestra el original sin la etiqueta de IA y se intenta de nuevo en la próxima llamada. Las claves repetidas se responden una vez.
 - `503 {"error": "translation_unavailable", "reason", "message"}` cuando hay algo que traducir y no se puede: `reason` es `no_api_key` (falta `LLM_API_KEY`), `quota_exhausted` (cupo diario agotado), `llm_unavailable` (la API falla, no responde en ~50 s o no devolvió ninguna traducción válida) o `mongo_unavailable`. Sin clave, lo que ya está en caché se sigue sirviendo con `200`.
 
 ## HTTP — gateway (público, vía Nginx del frontend)

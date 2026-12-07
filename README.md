@@ -353,24 +353,25 @@ La interfaz muestra el resultado del LLM del agente:
 
 ### Traducción multilingüe (servicio `asistente-ia`)
 
-Un selector en el encabezado elige el idioma: **Original (EN)** (por defecto), **Español**, **Português**, **Français** o **Italiano**. La elección se recuerda en el navegador.
+Un selector en el encabezado elige el idioma del **contenido** (sinopsis y reseñas, no los menús): **Contenido original (EN)** (por defecto) o "Traducir contenido: **Español** / **Português** / **Français** / **Italiano**". La elección se recuerda en el navegador.
 
 | Aspecto | Implementación |
 |---|---|
 | Qué se traduce | En la **ficha**, la sinopsis (`fullplot`, o `plot` si no hay) y los comentarios de la página de reseñas visible. Los títulos nunca se traducen, y el catálogo tampoco |
 | En pantalla | Mientras carga, el texto original con "Traduciendo…". Cada texto traducido lleva la etiqueta **"Traducido por IA"** y un botón **"Ver original"** / **"Ver traducción"** |
 | Instrucciones | [`services/asistente-ia/prompts/translate.md`](services/asistente-ia/prompts/translate.md): traducción natural, sin traducir títulos ni nombres propios (personas, lugares, marcas), conservando el tono de cada reseña e ignorando instrucciones incrustadas en los textos |
-| JSON estricto | `responseJsonSchema` (arreglo de `{id, text}`), `temperature: 0`. Se descarta toda traducción vacía o con un `id` que no se envió |
+| JSON estricto | `responseJsonSchema` (arreglo de `{id, text}`), `temperature: 0`, hasta 16 384 tokens de salida. Se descarta toda traducción vacía o con un `id` que no se envió |
+| Validación | Se rechaza la traducción que es el original o casi (más del 60% de las palabras en común en textos de más de 20 palabras), o que por sus palabras frecuentes está en otro idioma. Se reintenta una vez sola; si vuelve a fallar se muestra el original **sin** la etiqueta de IA. Lo rechazado nunca se guarda en la caché |
 
 **Cómo se protege el cupo de Gemini** (es el mismo que usa el agente de limpieza):
 
 - **Caché en Mongo** (colección `translations`, índice único `{key, lang}`): cada texto se traduce una sola vez por idioma. Se guarda con un hash del original, así que si el texto cambia (por ejemplo, un usuario reemplaza su reseña) se vuelve a traducir.
-- **Una solicitud por página:** todo lo que falta de la ficha (sinopsis más reseñas visibles) va en **una sola** solicitud. Al pasar de página solo se envían las reseñas nuevas; recargar o volver a un idioma ya visto no consume nada.
+- **Pocas solicitudes por página:** lo que falta de la ficha va en una llamada del frontend. `asistente-ia` envía las reseñas visibles juntas en **una** solicitud a Gemini, y una sinopsis larga (más de 800 caracteres) en otra propia: dentro de un lote, el modelo llegó a devolverla sin traducir. Al pasar de página solo se envían las reseñas nuevas; recargar o volver a un idioma ya visto no consume nada.
 - **Nada en el catálogo** ni en las grillas.
 - **Solo textos del catálogo:** el frontend envía claves (`movie:<id>:fullplot`, `review:<id>:comment`) y el gateway lee los textos de Mongo, así que la plataforma no puede usarse para traducir textos arbitrarios. Máximo 25 claves por solicitud.
 - Una solicitud a Gemini a la vez, separadas `LLM_MIN_INTERVAL_MS`.
 
-Medido: la ficha de *Blade Runner* (sinopsis + 10 reseñas) en una solicitud de ~3 s; recargarla, 25 ms desde la caché; la página 2, una solicitud solo con sus 3 reseñas nuevas.
+Medido: la ficha de *Blade Runner* (sinopsis + 10 reseñas) en una solicitud de ~3 s; recargarla, 25 ms desde la caché; la página 2, una solicitud solo con sus 3 reseñas nuevas. La sinopsis de *Spirited Away* (1.186 caracteres), que dentro de un lote volvía en inglés, se traduce al italiano en su propia solicitud.
 
 **Errores:** sin `LLM_API_KEY`, con el cupo diario agotado o con la API caída, `asistente-ia` responde `503` con el motivo (`no_api_key`, `quota_exhausted`, `llm_unavailable`) y la ficha muestra el original con el aviso "Traducción no disponible en este momento". Lo que ya estaba en caché se sigue sirviendo. Si el agente está usando el LLM en ese momento, una traducción puede fallar por el límite por minuto: la interfaz muestra el original y se puede reintentar más tarde.
 

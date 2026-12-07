@@ -263,6 +263,39 @@ Los dos responden `503 {"detail": "..."}` mientras no hay modelo cargado y `422`
 - `score`: en las recomendaciones, `α·svd + β·contenido + γ·calidad` con cada componente normalizado a [0, 1] entre los candidatos del usuario; en los similares, `w_sim·coseno + w_q·WR_normalizado`. Pesos en `docker-compose.yml`.
 - `reason`: `{"type": "porque_te_gusto", "movieId": "..."}` (la película que el usuario puntuó alto más parecida a la recomendada) o `{"type": "popular"}` (ninguna se parece lo suficiente, o el usuario no tiene reseñas y recibe el top por WR).
 
+## Mongo — caché de traducciones (`translations`)
+
+La escribe y la lee solo `asistente-ia`. Un documento por texto e idioma:
+
+```json
+{
+  "key": "movie:573a1397f29313caabce8347:fullplot",
+  "lang": "es",
+  "sourceHash": "<sha256 en hexadecimal del texto original>",
+  "text": "<traducción>",
+  "model": "gemini-3.5-flash-lite",
+  "translatedAt": "<fecha>"
+}
+```
+
+- **Índice único** `key_1_lang_1_unique`: `{ key: 1, lang: 1 }`. Lo crea `asistente-ia` al conectarse.
+- Una entrada es válida solo si su `sourceHash` coincide con el hash del texto actual; si no, se vuelve a traducir y se reemplaza (upsert por `{ key, lang }`).
+- Formato de `key`: `movie:<id>:plot`, `movie:<id>:fullplot` o `review:<id>:comment` (`<id>`: ObjectId en hexadecimal).
+
+## HTTP — asistente-ia (interno, `red_back`)
+
+Base: `http://asistente-ia:3100`. Solo lo llama el gateway.
+
+| Método y ruta | Respuesta |
+|---|---|
+| `GET /health` | `200 {"status": "ok"}` desde que arranca el servidor |
+| `POST /translate` | Cuerpo `{"lang", "items": [{"key", "text"}]}`. `200 {"items": [{"key", "text", "cached"}]}` |
+
+- `lang`: `es`, `pt`, `fr` o `it` (los originales están en inglés). `items`: de 1 a 25, `key` de hasta 200 caracteres y `text` de 1 a 10 000. Un cuerpo inválido responde `400`.
+- Las claves con traducción vigente en `translations` salen de la caché (`cached: true`). **Todas** las demás van al LLM en **una sola** solicitud y se guardan en la caché (`cached: false`).
+- Las claves que el modelo no devolvió bien (vacías o con un id que no se envió) **no aparecen** en la respuesta: el cliente sigue mostrando el original y se reintentan en la próxima llamada. Las claves repetidas se responden una vez.
+- `503 {"error": "translation_unavailable", "reason", "message"}` cuando hay algo que traducir y no se puede: `reason` es `no_api_key` (falta `LLM_API_KEY`), `quota_exhausted` (cupo diario agotado), `llm_unavailable` (la API falla, no responde en ~50 s o no devolvió ninguna traducción válida) o `mongo_unavailable`. Sin clave, lo que ya está en caché se sigue sirviendo con `200`.
+
 ## HTTP — gateway (público, vía Nginx del frontend)
 
 | Método y ruta | Respuesta |
@@ -276,6 +309,7 @@ Los dos responden `503 {"detail": "..."}` mientras no hay modelo cargado y `422`
 | `POST /api/reviews` | Cuerpo `{"movieId", "userId", "rating", "comment"}`. Publica `review.nueva` (mensaje persistente, con confirmación del broker) y responde `202 {"id": "<id del mensaje>"}`: la reseña se persiste de forma asincrónica. `503 {"error": "not_ready"}` si la fase no es `listo`; `400 {"error": "invalid_review", "message"}` si `rating` no es entero 1–5, `comment` queda vacío o supera 2000 caracteres, el usuario está fuera del universo o la película no existe; `503 {"error": "broker_unavailable"}` si RabbitMQ no está disponible o no confirma el mensaje. **El gateway no escribe en Mongo** |
 | `GET /api/recommendations/user/:userId?limit=` | `200 [<ítem>]` con `reason` (`limit` 1–20, default 20); `404 {"error": "not_found"}` si el usuario no existe |
 | `GET /api/movies/:id/similar?limit=` | `200 [<ítem>]` sin `reason` (`limit` 1–20, default 12); `404 {"error": "not_found"}` si la película no existe |
+| `POST /api/translate` | Cuerpo `{"lang", "keys": ["movie:<id>:fullplot", "review:<id>:comment", ...]}` (`lang`: `es`, `pt`, `fr` o `it`; de 1 a 25 claves con el formato de [`translations`](#mongo--caché-de-traducciones-translations)). El gateway lee los textos de Mongo (las claves sin texto se omiten) y los envía a `asistente-ia`. `200 {"items": [{"key", "text", "cached"}]}`, `400` si el cuerpo es inválido, `503` con el cuerpo de `asistente-ia` si este no puede traducir, `503 {"error": "translation_unavailable", "reason": "service_unavailable"}` si no responde y `503 {"error": "mongo_unavailable"}`. Funciona en cualquier fase |
 | `GET /api/audit/summary` | `200` con el documento `audit_summary` (sin `_id`); `404 {"error": "no_summary"}` si todavía no hay |
 | `GET /api/audit/records?rule=&entity=&page=&pageSize=` | `200 {"items": [<audit_log>], "page", "pageSize", "total"}`, ordenado por `_id`. `rule` y `entity` son opcionales; `page` ≥ 1 (default 1); `pageSize` 1–50 (default 50). Un valor inválido responde `400` |
 

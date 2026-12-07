@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { ObjectId, type Db } from 'mongodb';
-import { LlmUnavailableError, QuotaExhaustedError, RateLimitedError, type GeminiClient } from './gemini.js';
+import type { GeminiClient } from './gemini.js';
 import { logger } from './logger.js';
 import { detectLanguage, rejectionReason } from './quality.js';
+import { fromLlmError, UnavailableError } from './unavailable.js';
 
 export const LANGUAGES = {
   es: 'Spanish (español)',
@@ -31,17 +32,6 @@ interface TranslationDoc {
   text: string;
   model: string;
   translatedAt: Date;
-}
-
-export type UnavailableReason = 'no_api_key' | 'quota_exhausted' | 'rate_limited' | 'llm_unavailable' | 'mongo_unavailable';
-
-export class TranslationUnavailableError extends Error {
-  constructor(
-    readonly reason: UnavailableReason,
-    message: string,
-  ) {
-    super(message);
-  }
 }
 
 const COLLECTION = 'translations';
@@ -98,7 +88,7 @@ async function requestTranslations(
   lang: Lang,
   batch: SourceItem[],
   isRetry: boolean,
-): Promise<Map<string, string> | TranslationUnavailableError> {
+): Promise<Map<string, string> | UnavailableError> {
   const task = `Translate every text into ${LANGUAGES[lang]}.`;
   const input = JSON.stringify({
     task: isRetry
@@ -112,19 +102,9 @@ async function requestTranslations(
     if (response.truncated) logger.warn({ lang, items: batch.length }, 'LLM output cut by the token limit');
     return parseResponse(response.text, batch);
   } catch (err) {
-    if (err instanceof QuotaExhaustedError) {
-      logger.warn({ err }, 'LLM daily quota exhausted');
-      return new TranslationUnavailableError('quota_exhausted', 'Se agotó el cupo diario del modelo de lenguaje.');
-    }
-    if (err instanceof RateLimitedError) {
-      logger.warn({ err }, 'LLM per-minute limit reached');
-      return new TranslationUnavailableError('rate_limited', 'Se alcanzó el límite por minuto del modelo de lenguaje.');
-    }
-    if (err instanceof LlmUnavailableError) {
-      logger.warn({ err }, 'LLM unavailable');
-      return new TranslationUnavailableError('llm_unavailable', 'El modelo de lenguaje no está disponible en este momento.');
-    }
-    throw err;
+    const failure = fromLlmError(err);
+    if (!failure) throw err;
+    return failure;
   }
 }
 
@@ -138,11 +118,11 @@ async function runPass(
   batches: SourceItem[][],
   accepted: Map<string, string>,
   isRetry: boolean,
-): Promise<{ rejected: SourceItem[]; failure: TranslationUnavailableError | null }> {
+): Promise<{ rejected: SourceItem[]; failure: UnavailableError | null }> {
   const rejected: SourceItem[] = [];
   for (const batch of batches) {
     const results = await requestTranslations(client, lang, batch, isRetry);
-    if (results instanceof TranslationUnavailableError) return { rejected, failure: results };
+    if (results instanceof UnavailableError) return { rejected, failure: results };
     for (const item of batch) {
       const translated = results.get(item.key);
       const reason = translated === undefined ? 'missing' : rejectionReason(item.text, translated, lang);
@@ -172,7 +152,7 @@ export async function translate(
   items: SourceItem[],
 ): Promise<TranslatedItem[]> {
   if (!db) {
-    throw new TranslationUnavailableError('mongo_unavailable', 'La caché de traducciones todavía no está disponible.');
+    throw new UnavailableError('mongo_unavailable', 'La caché de traducciones todavía no está disponible.');
   }
   const unique = [...new Map(items.map((item) => [item.key, item])).values()];
   const hashes = new Map(unique.map((item) => [item.key, hash(item.text)]));
@@ -183,7 +163,7 @@ export async function translate(
     cachedDocs = await collection.find({ lang, key: { $in: unique.map(({ key }) => key) } }).toArray();
   } catch (err) {
     logger.warn({ err }, 'Translation cache lookup failed');
-    throw new TranslationUnavailableError('mongo_unavailable', 'La caché de traducciones no está disponible.');
+    throw new UnavailableError('mongo_unavailable', 'La caché de traducciones no está disponible.');
   }
   const cached = new Map(
     cachedDocs.filter((doc) => doc.sourceHash === hashes.get(doc.key)).map((doc) => [doc.key, doc.text]),
@@ -195,7 +175,7 @@ export async function translate(
   const rejected: SourceItem[] = [];
   if (pending.length > 0) {
     if (!client) {
-      throw new TranslationUnavailableError('no_api_key', 'La traducción automática no está configurada (falta LLM_API_KEY).');
+      throw new UnavailableError('no_api_key', 'La traducción automática no está configurada (falta LLM_API_KEY).');
     }
     const short = pending.filter(({ text }) => text.length <= LONG_TEXT_CHARS);
     const batches = [

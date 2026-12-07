@@ -194,12 +194,18 @@ services:
     restart: unless-stopped
 
   asistente-ia:
-    build: ./services/asistente-ia
+    build:
+      context: ./services/asistente-ia
+      additional_contexts:
+        catalog-search: ./packages/catalog-search
     environment:
       PORT: 3100
       MONGO_URL: ${MONGO_URL:-mongodb://mongo:27017}
       MONGO_DB: ${MONGO_DB:-peliculas-proyectos}
-      # Optional, same key as agente-limpieza (shared free-tier quota). Empty = only cached translations.
+      # The chat's get_recommendations and get_similar tools.
+      RECOMMENDER_URL: ${RECOMMENDER_URL:-http://recomendador:8000}
+      # Optional, same key as agente-limpieza (shared free-tier quota). Empty = only cached
+      # translations and no chat.
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-gemini-3.5-flash-lite}
       LLM_MIN_INTERVAL_MS: ${LLM_MIN_INTERVAL_MS:-4000}

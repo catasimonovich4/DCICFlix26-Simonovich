@@ -18,7 +18,9 @@ export const config = {
   port: requirePositiveInt('PORT'),
   mongoUrl: requireEnv('MONGO_URL'),
   mongoDb: requireEnv('MONGO_DB'),
-  // Optional: without a key /translate serves only what is already cached and answers 503 for the rest.
+  recommenderUrl: requireEnv('RECOMMENDER_URL'),
+  // Optional: without a key /translate serves only what is already cached and answers 503 for the
+  // rest, and /chat always answers 503.
   llmApiKey: process.env.LLM_API_KEY ?? '',
   llmModel: requireEnv('LLM_MODEL'),
   llmMinIntervalMs: requirePositiveInt('LLM_MIN_INTERVAL_MS'),

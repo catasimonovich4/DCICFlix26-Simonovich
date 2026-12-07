@@ -88,6 +88,7 @@ flowchart LR
         mongo[("mongo")]
     end
 
+    prep["dataset-prep<br/>busybox<br/><i>sin red</i>"]
     gemini[["API de Gemini"]]
 
     frontend -- "HTTP /api (proxy)" --> gateway
@@ -102,6 +103,7 @@ flowchart LR
     gateway -- "HTTP interno (traducción)" --> asistente
     asistente -- "caché translations" --> mongo
     asistente -. "HTTPS (salida por red_back)" .-> gemini
+    prep -. "copia ./dataset al volumen mongo_initdb (uid 999)" .-> mongo
 ```
 
 | Servicio | Responsabilidad | Tecnología | Redes |
@@ -112,7 +114,8 @@ flowchart LR
 | `agente-limpieza` | Sanea el dataset con reglas y con Gemini, y registra la auditoría. Corre una vez y termina | Node 22 + TS + `@google/genai` | `red_back` (salida a Gemini), `red_datos` |
 | `recomendador` | Entrena el modelo híbrido y sirve los tops precalculados | Python 3.12 + FastAPI + scikit-learn + Surprise | `red_back`, `red_datos` |
 | `asistente-ia` | Traduce sinopsis y reseñas con Gemini, con caché en Mongo | Node 22 + TS + Fastify + `@google/genai` | `red_back` (salida a Gemini), `red_datos` |
-| `mongo` | Base `peliculas-proyectos`; carga el dataset con `dataset/mongo-init.sh` | `mongo:8.0.38` | `red_datos` |
+| `dataset-prep` | Copia `./dataset` (de solo lectura) al volumen `mongo_initdb`, con dueño uid 999. Corre en cada arranque y termina | `busybox:1.37.0` | ninguna (`network_mode: none`) |
+| `mongo` | Base `peliculas-proyectos`; en el primer arranque carga el dataset con `mongo-init.sh`, desde la copia de `dataset-prep` | `mongo:8.0.38` | `red_datos` |
 | `rabbitmq` | Broker, solo para la ingesta de reseñas | `rabbitmq:4.3.8-management-alpine` | `red_back` |
 
 Python es la única excepción al stack TS: scikit-surprise y scikit-learn no tienen equivalente en Node.
@@ -140,7 +143,13 @@ Python es la única excepción al stack TS: scikit-surprise y scikit-learn no ti
 
 El formato de todos los contratos (colas, sobre de los mensajes, `system_state`, auditoría y endpoints) está en [`docs/contratos.md`](docs/contratos.md).
 
-> No hay un servicio de preparación del dataset. `mongo-init.sh` (de la cátedra) descomprime y borra archivos dentro del montaje `./dataset`, así que en hosts Linux el usuario `mongodb` del contenedor (uid 999) necesita permiso de escritura en esa carpeta del clon.
+### Por qué existe `dataset-prep`
+
+`mongo-init.sh` (de la cátedra) descomprime los `.json.gz` y después borra los `.json` dentro de su propia carpeta, `/docker-entrypoint-initdb.d`, y corre como el usuario `mongodb` del contenedor (uid 999). Si esa carpeta fuera un montaje directo de `./dataset`, en un host Linux pertenecería al usuario que clonó el repo, con permisos 755. La descompresión fallaría con `Permission denied`, la base quedaría vacía y el stack nunca llegaría a `listo`. En Windows y macOS esto no pasa, porque Docker Desktop no aplica los permisos del host.
+
+`dataset-prep` lo resuelve sin tocar `dataset/`. Monta `./dataset` de solo lectura, vacía el volumen `mongo_initdb`, copia ahí el contenido y le asigna como dueño el uid y gid 999. Mongo monta ese volumen en `/docker-entrypoint-initdb.d` y arranca recién cuando `dataset-prep` terminó bien (`service_completed_successfully`). El servicio no tiene red ni puertos.
+
+La copia se rehace en cada arranque (tarda menos de un segundo), pero Mongo solo ejecuta `mongo-init.sh` cuando su volumen de datos está vacío, así que en un warm start no reimporta nada. Además, el clon queda intacto: ya no se escriben archivos en `dataset/`.
 
 ---
 
@@ -155,7 +164,7 @@ sequenceDiagram
     participant R as recomendador
     participant G as gateway / frontend
 
-    M->>M: carga el dataset (mongo-init.sh)
+    M->>M: carga el dataset (mongo-init.sh, sobre la copia de dataset-prep)
     Note over G: fase "iniciando" (no hay documento)<br/>catálogo navegable, recomendaciones y votos bloqueados
     A->>S: phase=curando, cleaning=en_progreso
     A->>M: reglas determinísticas (~5 s)

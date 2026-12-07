@@ -27,7 +27,7 @@ docker compose up --build
 | Arranque | Duración | Estado de la interfaz |
 |---|---|---|
 | Primero (cold start) | **~6–7 min**. La imputación de notas con el LLM tarda unos 6 min, porque el nivel gratuito obliga a espaciar las solicitudes; las reglas tardan ~5 s y el entrenamiento ~30 s | Se puede navegar el catálogo, ver la ficha y leer las reseñas desde el primer momento. Un aviso indica la curación en curso, y las recomendaciones y los votos quedan bloqueados hasta que el sistema está `listo` |
-| Siguientes (warm start) | Unos segundos | Todo habilitado desde el inicio |
+| Siguientes (warm start) | ~20 s, casi todo de espera al healthcheck de Mongo | Todo habilitado desde el inicio |
 
 **Variantes**
 
@@ -35,7 +35,7 @@ docker compose up --build
 |---|---|---|
 | Reiniciar sin perder nada | `docker compose down` y `docker compose up` | Warm start |
 | Reiniciar desde cero | `docker compose down -v` y `docker compose up --build` | Borra los volúmenes. Vuelve a limpiar y a entrenar, y consume **~54 solicitudes** del cupo diario de Gemini (una por lote de 40 reseñas) |
-| Desde cero sin gastar cupo | `docker compose --env-file /dev/null down -v` y `docker compose --env-file /dev/null up --build` (en PowerShell, `--env-file NUL`) | Compose no lee el `.env`. Las reglas corren completas y el paso del LLM queda `omitido` |
+| Desde cero sin gastar cupo | `docker compose --env-file /dev/null down -v` y `docker compose --env-file /dev/null up --build` (en PowerShell, `--env-file NUL`) | Compose no lee el `.env`. Las reglas corren completas y el paso del LLM queda `omitido`. Queda `listo` en ~1,5 min |
 | Sin `.env` | `docker compose up --build` | Funciona igual, pero sin imputación: las ~2.100 reseñas sin nota quedan con `rating: null` (se muestran sin estrellas y no participan de la personalización) |
 | Agregar el `.env` después | `docker compose up` | El agente corre **solo** el paso pendiente del LLM. El recomendador detecta el cambio y reentrena en segundo plano sin dejar de responder |
 

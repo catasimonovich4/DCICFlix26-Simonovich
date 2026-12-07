@@ -179,7 +179,7 @@ Las escribe el agente de limpieza; el gateway solo las lee.
 {
   "_id": "global",
   "totals": { "year_normalized": 411, "...": 0 },
-  "movies":  { "before": 19842, "after": 19151 },
+  "movies":  { "before": 19842, "after": 19150 },
   "reviews": { "before": 61488, "after": 60665 },
   "runs": [
     {

@@ -8,12 +8,14 @@ import { isMongoUp } from './mongo.js';
 import type { NewReviewPayload } from './rabbitmq.js';
 import { recommendationRoutes } from './recommendations.js';
 import { reviewRoutes } from './reviews.js';
+import type { MovieSearch } from './search.js';
 import { readSystemState, UNKNOWN_STATE, type SystemState } from './system-state.js';
 
 export interface ServerDeps {
   getDb: () => Db | null;
   isRabbitConnected: () => boolean;
   getPublisher: () => ((payload: NewReviewPayload) => Promise<string>) | null;
+  movieSearch: MovieSearch;
 }
 
 interface StatusResponse extends SystemState {
@@ -42,7 +44,7 @@ export function buildServer(deps: ServerDeps) {
     return { mongo: true, rabbitmq, counts: { movies, reviews }, ...state };
   });
 
-  void app.register(catalogRoutes, { getDb: deps.getDb });
+  void app.register(catalogRoutes, { getDb: deps.getDb, movieSearch: deps.movieSearch });
   void app.register(reviewRoutes, { getDb: deps.getDb, getPublisher: deps.getPublisher });
   void app.register(auditRoutes, { getDb: deps.getDb });
   void app.register(recommendationRoutes, { getDb: deps.getDb, recommenderUrl: config.recommenderUrl });

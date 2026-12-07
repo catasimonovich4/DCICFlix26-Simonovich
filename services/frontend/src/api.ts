@@ -113,13 +113,20 @@ export interface Page<T> {
   pageSize: number;
 }
 
+/** Why a search result matched when it was not by title. */
+export interface MatchReason {
+  field: 'director' | 'cast' | 'genre' | 'year';
+  value: string;
+}
+
 export interface MovieSummary {
   _id: string;
   title: string;
   year?: number | null;
-  poster?: string;
+  poster?: string | null;
   genres?: string[];
   imdb?: { rating?: number | null };
+  match?: MatchReason;
 }
 
 export interface MovieDetail extends MovieSummary {

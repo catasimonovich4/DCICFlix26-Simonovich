@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { ObjectId, type Db, type Filter } from 'mongodb';
+import type { MovieSearch } from './search.js';
 import { readSystemState } from './system-state.js';
 
 // Read endpoints of the catalog. They work in any phase: the catalog can be browsed during a
@@ -40,11 +41,6 @@ const paging = {
   pageSize: { type: 'integer', minimum: 1, maximum: MAX_PAGE_SIZE, default: 24 },
 } as const;
 
-/** Escapes regex metacharacters so the search text is matched literally. */
-function escapeRegex(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 function parseObjectId(id: string): ObjectId | null {
   return /^[0-9a-f]{24}$/i.test(id) ? new ObjectId(id) : null;
 }
@@ -63,7 +59,10 @@ function cachedWhenReady<T>(load: (db: Db) => Promise<T>) {
   };
 }
 
-export const catalogRoutes: FastifyPluginAsync<{ getDb: () => Db | null }> = async (app, { getDb }) => {
+export const catalogRoutes: FastifyPluginAsync<{ getDb: () => Db | null; movieSearch: MovieSearch }> = async (
+  app,
+  { getDb, movieSearch },
+) => {
   app.addHook('onRequest', async (_request, reply) => {
     if (!getDb()) {
       return reply.code(503).send({ error: 'mongo_unavailable' });
@@ -109,9 +108,10 @@ export const catalogRoutes: FastifyPluginAsync<{ getDb: () => Db | null }> = asy
     },
     async (request) => {
       const { search, genre, page, pageSize } = request.query;
-      const filter: Filter<MovieDoc> = {};
       const text = search?.trim();
-      if (text) filter.title = { $regex: escapeRegex(text), $options: 'i' };
+      // Text search (title, people, genre, year) with relevance order runs on the in-memory index.
+      if (text) return movieSearch.search(text, genre, page, pageSize);
+      const filter: Filter<MovieDoc> = {};
       if (genre) filter.genres = genre;
       const movies = db().collection<MovieDoc>('movies');
       const [items, total] = await Promise.all([

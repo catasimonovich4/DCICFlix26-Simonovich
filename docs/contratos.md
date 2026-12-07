@@ -268,7 +268,7 @@ Los dos responden `503 {"detail": "..."}` mientras no hay modelo cargado y `422`
 | Método y ruta | Respuesta |
 |---|---|
 | `GET /api/status` | `200` con `mongo`, `rabbitmq`, `counts`, `phase`, `cleaning` y `recommender` (`null` si no hay dato). `rabbitmq` es `true` cuando hay un canal listo para publicar |
-| `GET /api/movies?search=&genre=&page=&pageSize=` | `200 {"items", "total", "page", "pageSize"}`. `search`: título, sin distinguir mayúsculas (el texto se escapa antes de armar la expresión regular); `genre`: género exacto; `page` ≥ 1; `pageSize` 1–50 (default 24). Ítems: `_id`, `title`, `year`, `poster`, `genres`, `imdb.rating`, ordenados por `imdb.votes` descendente |
+| `GET /api/movies?search=&genre=&page=&pageSize=` | `200 {"items", "total", "page", "pageSize"}`. Ítems: `_id`, `title`, `year`, `poster`, `genres`, `imdb.rating`. `genre`: género exacto, combinable con `search`; `page` ≥ 1; `pageSize` 1–50 (default 24). Sin `search`, ordenados por `imdb.votes` descendente. Con `search`, ver [Búsqueda del catálogo](#búsqueda-del-catálogo) |
 | `GET /api/genres` | `200 ["Action", ...]`, géneros distintos ordenados. Se cachea en memoria una vez que la fase es `listo` |
 | `GET /api/movies/:id` | `200` con el documento completo de la película; `400 {"error": "invalid_id"}` si el id no es un ObjectId; `404 {"error": "not_found"}` si no existe |
 | `GET /api/movies/:id/reviews?page=&pageSize=` | `200 {"items", "total", "page", "pageSize"}` con `_id`, `user_id`, `user_name`, `rating`, `rating_imputed`, `anonymous`, `comment`, `date`, `createdAt` (sin `user_email`). Primero las enviadas por la plataforma (`createdAt` descendente), después por `date` descendente; las fechas `null` al final. Mismos `400`/paginado que arriba |
@@ -294,3 +294,18 @@ Cada ítem completa la respuesta del recomendador con **una sola** consulta `$in
 ```
 
 Las dos rutas devuelven el header `Server-Timing` con `recommender`, `mongo` y `total` (ms). Si falla la consulta a Mongo responden `503 {"error": "mongo_unavailable"}`.
+
+### Búsqueda del catálogo
+
+`search` es un solo texto que se busca, sin distinguir mayúsculas y como subcadena literal (los caracteres especiales no tienen significado), en `title`, `directors`, `cast` y `genres`; si son 4 dígitos, también coincide con `year`.
+
+- **Orden:** primero las coincidencias en el título, después en director o reparto, después en género o año; dentro de cada grupo, por `imdb.votes` descendente (y `_id`).
+- **Motivo:** cada ítem que no coincidió por el título trae `match: { "field": "director" | "cast" | "genre" | "year", "value": "Christopher Nolan" }` (el primer director, actor, género o año que coincidió).
+
+**Enfoque: índice en memoria en el gateway.** Al conectarse a Mongo, el gateway lee de `movies` solo los campos que se buscan o se devuelven (unos pocos MB para ~19 mil películas) y resuelve cada búsqueda recorriéndolos en memoria.
+
+- Un `$or` de expresiones regulares sin ancla y sin distinguir mayúsculas no puede aprovechar índices B-tree: medido en Mongo, con el orden por relevancia calculado en una agregación, tardaba de 105 a 445 ms por consulta (recorre los documentos completos, con `fullplot`, `tomatoes`, etc.).
+- Un índice de texto no encuentra subcadenas (`matri`), no exige todas las palabras (`tom hanks` traería cualquier "tom") y ordena por su propio puntaje, no por el criterio de arriba.
+- En memoria, el mismo criterio tarda unos milisegundos. Medido con `scripts/bench-search.sh` (50 consultas variadas a través de Nginx y el gateway): **p50 16,7 ms, p95 34,8 ms**, máximo 47 ms.
+
+El índice se reconstruye cuando cambia `cleaning.finishedAt` (por ejemplo, después de una corrida `solo_llm` o `forzada`) y, mientras la fase no es `listo`, como mucho cada 30 s. Una reconstrucción tarda unos 600 ms y la paga la primera búsqueda que la necesita.

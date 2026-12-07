@@ -668,3 +668,12 @@ textarea {
 .page .panel h2 {
   margin: 0 0 0.75rem;
 }
+
+.error-page__actions {
+  margin-top: 1.5rem;
+}
+
+.error-page__actions .button {
+  display: inline-block;
+  text-decoration: none;
+}

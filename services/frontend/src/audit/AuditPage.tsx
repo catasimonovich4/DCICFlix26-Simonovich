@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import { fetchAuditRecords, fetchAuditSummary, type AuditRecord, type AuditRecordsPage, type AuditSummary } from '../api';
 import { PhaseBanner } from '../PhaseBanner';
 import { useSystemStatus } from '../system-status';
@@ -257,6 +258,12 @@ export function AuditPage() {
 
   return (
     <>
+      {/* Logo only: the public navigation (search, user) does not apply to this page. */}
+      <header className="header">
+        <Link to="/" className="header__logo">
+          DCIC-Flix26
+        </Link>
+      </header>
       <PhaseBanner />
       <main className="page page--wide">
         <h1>Auditoría de limpieza</h1>

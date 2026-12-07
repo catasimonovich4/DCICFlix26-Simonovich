@@ -4,6 +4,7 @@ import { BrowserRouter, Route, Routes } from 'react-router';
 import { Layout, NotFound } from './App';
 import { AuditPage } from './audit/AuditPage';
 import { CurrentUserProvider } from './current-user';
+import { AppErrorBoundary } from './ErrorBoundary';
 import { HomePage } from './HomePage';
 import { MoviePage } from './MoviePage';
 import { SystemStatusProvider } from './system-status';
@@ -15,15 +16,17 @@ createRoot(document.getElementById('root')!).render(
     <SystemStatusProvider>
       <CurrentUserProvider>
         <BrowserRouter>
-          <Routes>
-            {/* Reachable only by URL: no navigation link points here. */}
-            <Route path="/audit" element={<AuditPage />} />
-            <Route element={<Layout />}>
-              <Route index element={<HomePage />} />
-              <Route path="/movies/:id" element={<MoviePage />} />
-              <Route path="*" element={<NotFound />} />
-            </Route>
-          </Routes>
+          <AppErrorBoundary>
+            <Routes>
+              {/* Reachable only by URL: no navigation link points here. */}
+              <Route path="/audit" element={<AuditPage />} />
+              <Route element={<Layout />}>
+                <Route index element={<HomePage />} />
+                <Route path="/movies/:id" element={<MoviePage />} />
+                <Route path="*" element={<NotFound />} />
+              </Route>
+            </Routes>
+          </AppErrorBoundary>
         </BrowserRouter>
       </CurrentUserProvider>
     </SystemStatusProvider>

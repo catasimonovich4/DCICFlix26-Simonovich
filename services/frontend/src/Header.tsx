@@ -121,8 +121,8 @@ function LanguagePicker() {
   return (
     <select
       className="language-picker"
-      aria-label="Idioma de sinopsis y reseñas"
-      title="Idioma de sinopsis y reseñas (traducción automática)"
+      aria-label="Traducir el contenido del catálogo: sinopsis y reseñas"
+      title="Traduce con IA la sinopsis y las reseñas de la ficha. Los menús no cambian de idioma"
       value={lang ?? ''}
       onChange={(event) => setLang(LANGUAGE_OPTIONS.find((option) => (option.value ?? '') === event.target.value)?.value ?? null)}
     >

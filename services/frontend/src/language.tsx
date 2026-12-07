@@ -4,11 +4,11 @@ import { postTranslate, type TargetLang } from './api';
 const STORAGE_KEY = 'dcic-flix.lang';
 
 export const LANGUAGE_OPTIONS: { value: TargetLang | null; label: string }[] = [
-  { value: null, label: 'Original (EN)' },
-  { value: 'es', label: 'Español' },
-  { value: 'pt', label: 'Português' },
-  { value: 'fr', label: 'Français' },
-  { value: 'it', label: 'Italiano' },
+  { value: null, label: 'Contenido original (EN)' },
+  { value: 'es', label: 'Traducir contenido: Español' },
+  { value: 'pt', label: 'Traducir contenido: Português' },
+  { value: 'fr', label: 'Traducir contenido: Français' },
+  { value: 'it', label: 'Traducir contenido: Italiano' },
 ];
 
 const isTargetLang = (value: unknown): value is TargetLang =>

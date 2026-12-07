@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from 'fastify';
 
 const REQUEST_TIMEOUT_MS = 2_000;
 
-export type RecommenderResult =
+type RecommenderResult =
   | { ok: true; status: number; body: unknown }
   | { ok: false };
 

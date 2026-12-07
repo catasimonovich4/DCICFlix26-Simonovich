@@ -7,9 +7,9 @@ import { readSystemState } from './system-state.js';
 // only the searchable fields fit in a few MB and are scanned in milliseconds.
 
 /** Why a result matched when it was not by title (shown in the UI). */
-export type MatchReason = { field: 'director' | 'cast' | 'genre' | 'year'; value: string };
+type MatchReason = { field: 'director' | 'cast' | 'genre' | 'year'; value: string };
 
-export interface SearchItem {
+interface SearchItem {
   _id: string;
   title: string;
   year: number | null;
@@ -121,7 +121,6 @@ export class MovieSearch {
     await this.building;
   }
 
-  /** Builds the index ahead of the first search (called once Mongo is connected). */
   async warm(): Promise<void> {
     const db = this.getDb();
     if (db) await this.ensureFresh(db);
@@ -140,7 +139,6 @@ export class MovieSearch {
       const result = rank(entry, text, year);
       if (result) hits.push({ entry, ...result });
     }
-    // Relevance group first, then the catalog order: most voted, then by id.
     hits.sort(
       (a, b) =>
         a.rank - b.rank || b.entry.votes - a.entry.votes || (a.entry.item._id < b.entry.item._id ? -1 : 1),

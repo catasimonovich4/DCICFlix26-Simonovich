@@ -11,7 +11,7 @@ import { reviewRoutes } from './reviews.js';
 import type { MovieSearch } from './search.js';
 import { readSystemState, UNKNOWN_STATE, type SystemState } from './system-state.js';
 
-export interface ServerDeps {
+interface ServerDeps {
   getDb: () => Db | null;
   isRabbitConnected: () => boolean;
   getPublisher: () => ((payload: NewReviewPayload) => Promise<string>) | null;

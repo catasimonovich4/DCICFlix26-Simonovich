@@ -5,7 +5,7 @@ import { logger } from './logger.js';
 const INITIAL_DELAY_MS = 500;
 const MAX_DELAY_MS = 10_000;
 
-export interface MongoHandle {
+interface MongoHandle {
   client: MongoClient;
   db: Db;
 }

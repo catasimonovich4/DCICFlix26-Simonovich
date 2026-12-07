@@ -19,10 +19,16 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     }
 
+    # Vite puts a content hash in every asset name: a new build means new URLs.
     location /assets/ {
-        expires 1y;
-        add_header Cache-Control "public, immutable";
+        add_header Cache-Control "public, max-age=31536000, immutable";
         try_files $uri =404;
+    }
+
+    # Revalidated on every load, so a rebuild reaches browsers that cached the previous
+    # index.html (and with it the old bundle). Also matches the SPA fallback below.
+    location = /index.html {
+        add_header Cache-Control "no-cache";
     }
 
     # SPA fallback: client-side routes such as /audit resolve to index.html.

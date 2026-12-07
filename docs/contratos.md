@@ -300,15 +300,19 @@ La escribe y la lee solo `asistente-ia`. Un documento por texto e idioma:
   "lang": "es",
   "sourceHash": "<sha256 en hexadecimal del texto original>",
   "text": "<traducción>",
+  "provider": "gemini",
   "model": "gemini-3.5-flash-lite",
   "translatedAt": "<fecha>"
 }
 ```
 
+- `provider`: `gemini` u `ollama` (el modelo local de respaldo); `model`, el nombre del modelo de ese proveedor. Las entradas anteriores al respaldo no tienen `provider` y se toman como de `gemini`.
+- **Política de las entradas de `ollama`:** se sirven solo cuando Gemini no puede traducir. Mientras Gemini responde cuentan como faltantes: se traducen con Gemini y el upsert las reemplaza.
+
 - **Índice único** `key_1_lang_1_unique`: `{ key: 1, lang: 1 }`. Lo crea `asistente-ia` al conectarse.
 - Solo se guardan traducciones que pasaron la validación (ver abajo). Al arrancar, `asistente-ia` lee los originales (`plot`, `fullplot`, `comment`) y borra las entradas que no la pasan, por ejemplo las que son el original sin traducir. Informa en el log cuántas revisó y borró, y por qué motivo.
 - Una entrada es válida solo si su `sourceHash` coincide con el hash del texto actual; si no, se vuelve a traducir y se reemplaza (upsert por `{ key, lang }`).
-- Formato de `key`: `movie:<id>:plot`, `movie:<id>:fullplot` o `review:<id>:comment` (`<id>`: ObjectId en hexadecimal).
+- Formato de `key`: `movie:<id>:plot`, `movie:<id>:fullplot` o `review:<id>:comment` (`<id>`: ObjectId en hexadecimal). El modelo local guarda la sinopsis breve que traduce en lugar de un `fullplot` largo bajo su propia clave `movie:<id>:plot`.
 
 ## HTTP — asistente-ia (interno, `red_back`)
 
@@ -317,15 +321,17 @@ Base: `http://asistente-ia:3100`. Solo lo llama el gateway.
 | Método y ruta | Respuesta |
 |---|---|
 | `GET /health` | `200 {"status": "ok"}` desde que arranca el servidor |
-| `POST /translate` | Cuerpo `{"lang", "items": [{"key", "text"}]}`. `200 {"items": [{"key", "text", "cached"}]}` |
+| `POST /translate` | Cuerpo `{"lang", "items": [{"key", "text"}]}`. `200 {"items": [{"key", "text", "cached", "provider", "sourceKey"?}]}` |
 | `POST /chat` | Asistente cinéfilo, ver [abajo](#post-chat-asistente-cinéfilo). `200` con NDJSON |
 
 - `lang`: `es`, `pt`, `fr` o `it` (los originales están en inglés). `items`: de 1 a 25, `key` de hasta 200 caracteres y `text` de 1 a 10 000. Un cuerpo inválido responde `400`.
+- `provider`: `gemini` u `ollama`, quién hizo la traducción (también cuando sale de la caché). `sourceKey`: solo cuando se tradujo otro texto en lugar del de `key`; hoy, `movie:<id>:plot` en lugar de un `fullplot` largo (ver [Respaldo local](#respaldo-local-ollama)).
 - Las claves con traducción vigente en `translations` salen de la caché (`cached: true`). Un texto que ya está en el idioma pedido (por ejemplo, una reseña nueva escrita en español) no se envía al LLM.
 - Las demás van al LLM (`cached: false`): cada texto de más de 800 caracteres (en general el `fullplot`) en una solicitud propia, y todos los cortos juntos en **una sola** solicitud. Salida acotada a 16 384 tokens; si el modelo la corta, se registra en el log.
 - **Validación** de cada traducción antes de mostrarla o guardarla. Se rechaza si falta, si es el original (mismas palabras, sin contar puntuación ni mayúsculas), si en un texto de más de 20 palabras comparte más del 60% de las palabras del original, o si sus palabras frecuentes indican otro idioma.
 - Una traducción rechazada se reintenta **una vez**, sola y con una consigna que avisa que volvió sin traducir (con temperatura 0,4: a temperatura 0 la misma entrada da la misma respuesta). Si vuelve a fallar, la clave **no aparece** en la respuesta: el cliente muestra el original sin la etiqueta de IA y se intenta de nuevo en la próxima llamada. Las claves repetidas se responden una vez.
-- `503 {"error": "translation_unavailable", "reason", "message"}` cuando hay algo que traducir y no se puede: `reason` es `no_api_key` (falta `LLM_API_KEY`), `quota_exhausted` (cupo diario agotado), `rate_limited` (el límite por minuto siguió rechazando la solicitud hasta agotar el tiempo disponible), `llm_unavailable` (la API falla, no responde en ~50 s o no devolvió ninguna traducción válida) o `mongo_unavailable`. Sin clave, lo que ya está en caché se sigue sirviendo con `200`.
+- Si Gemini no traduce nada (sin clave, cupo, límite por minuto o API caída), traduce el modelo local cuando corresponde (ver [Respaldo local](#respaldo-local-ollama)).
+- `503 {"error": "translation_unavailable", "reason", "message"}` cuando hay algo que traducir y no se puede: `reason` es `no_api_key` (falta `LLM_API_KEY`), `quota_exhausted` (cupo diario agotado), `rate_limited` (el límite por minuto siguió rechazando la solicitud hasta agotar el tiempo disponible), `llm_unavailable` (la API falla, no responde en ~50 s o no devolvió ninguna traducción válida), `local_model_loading` (Gemini falló y el modelo local todavía se está descargando) o `mongo_unavailable`. Con el respaldo desactivado o Ollama sin responder, el motivo es el de Gemini. Lo que ya está en caché se sigue sirviendo con `200`.
 
 ### `POST /chat`: asistente cinéfilo
 
@@ -372,8 +378,30 @@ Nunca devuelven `user_email`.
 ```
 
 - `tool`: una por herramienta, cuando empieza a ejecutarse.
-- `reply`: la última línea. `movies`: las mencionadas que existen, en orden de aparición y sin repetir. `toolsUsed`: los nombres, sin repetir.
-- **Errores:** si el modelo falla antes de la primera línea, `503 {"error": "chat_unavailable", "reason", "message"}`, con los mismos `reason` que `/translate` (`no_api_key`, `quota_exhausted`, `rate_limited`, `llm_unavailable`, `mongo_unavailable`). Si falla después (el `200` ya se envió), la última línea es `{"type": "error", "error": "chat_unavailable", "reason", "message"}`. Una respuesta vacía del modelo cuenta como `llm_unavailable`.
+- `provider`: `{"type": "provider", "provider": "ollama"}`, una vez, cuando Gemini no pudo responder y contesta el modelo local (ver [Respaldo local](#respaldo-local-ollama)). Puede llegar después de líneas `tool` de Gemini.
+- `reply`: la última línea. `movies`: las mencionadas que existen, en orden de aparición y sin repetir. `toolsUsed`: los nombres, sin repetir. `provider`: `gemini` u `ollama`.
+- **Errores:** si el modelo falla antes de la primera línea, `503 {"error": "chat_unavailable", "reason", "message"}`, con los mismos `reason` que `/translate` (`no_api_key`, `quota_exhausted`, `rate_limited`, `llm_unavailable`, `local_model_loading`, `mongo_unavailable`). Si falla después (el `200` ya se envió), la última línea es `{"type": "error", "error": "chat_unavailable", "reason", "message"}`. Una respuesta vacía del modelo cuenta como `llm_unavailable`.
+
+### Respaldo local (Ollama)
+
+Cuando Gemini falla con `no_api_key`, `quota_exhausted`, `rate_limited` o `llm_unavailable`, `asistente-ia` usa el modelo local si:
+
+1. `LLM_FALLBACK` es `ollama` (default; `none` lo desactiva), y
+2. `GET http://ollama:11434/api/tags` responde y lista `OLLAMA_MODEL` (un nombre sin tag se compara como `<nombre>:latest`).
+
+Si Ollama responde pero el modelo no está (`ollama-pull` lo sigue descargando): `503` con `reason: "local_model_loading"` y `message: "El modelo local se está descargando, probá en unos minutos."`. Si Ollama no responde: el `503` con el motivo de Gemini. Gemini y el modelo local comparten el presupuesto de ~50 s de la solicitud.
+
+Solicitudes a Ollama: `POST /api/chat` con `stream: false`, `keep_alive: "30m"`, `num_ctx: 4096`, una a la vez (cola propia del cliente).
+
+**Traducción.** Un texto por solicitud ([`prompts/translate-local.md`](../services/asistente-ia/prompts/translate-local.md), salida de hasta 600 tokens), en el orden recibido, hasta agotar el presupuesto; lo que no entra no aparece en la respuesta. Solo textos de hasta 800 caracteres: un `fullplot` más largo se reemplaza por el `plot` de la película (leído de Mongo; respuesta con `sourceKey`) y cualquier otro texto largo se omite. Misma validación que con Gemini, sin reintento. Se guarda con `provider: "ollama"`.
+
+**Chat (RAG simple).** Sin *function calling*: `asistente-ia` arma el contexto con las mismas herramientas y hace **una** solicitud ([`prompts/chat-local.md`](../services/asistente-ia/prompts/chat-local.md), salida de hasta 450 tokens), con los últimos 6 turnos y el contexto junto a la pregunta.
+
+- `search_movies` con lo que reconoce del último mensaje: géneros (en español), años o décadas, texto entre comillas o con mayúsculas (títulos, nombres) y hasta 6 palabras de 5 letras o más. Sin nada reconocible, las más votadas. Hasta 12 películas, sin la ficha abierta.
+- Con `movieId`: `get_movie` y los 6 primeros de `get_similar` (con `plot` y `directors` leídos de Mongo).
+- Con `userId`: `get_user_history` (las 10 mejor calificadas).
+
+Las líneas `tool` del NDJSON se emiten igual, una por herramienta. Antes de validar los `[[movie:…]]`, un enlace con un solo corchete de cada lado se completa; después, cada enlace válido lleva el título del catálogo.
 
 ## HTTP — gateway (público, vía Nginx del frontend)
 

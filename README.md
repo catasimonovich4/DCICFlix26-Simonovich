@@ -1,6 +1,6 @@
 # DCIC-Flix26
 
-Catálogo de películas con microservicios orquestados por Docker Compose, que incluye un agente de limpieza con LLM, un recomendador híbrido, traducción de sinopsis y reseñas con LLM, un asistente cinéfilo conversacional e ingesta asincrónica por RabbitMQ. Proyecto final de Tópicos Avanzados de Desarrollo Web (DCIC-UNS, 2026).
+Catálogo de películas con microservicios orquestados por Docker Compose, que incluye un agente de limpieza con LLM, un recomendador híbrido, traducción de sinopsis y reseñas con LLM, un asistente cinéfilo conversacional (con un modelo local de respaldo) e ingesta asincrónica por RabbitMQ. Proyecto final de Tópicos Avanzados de Desarrollo Web (DCIC-UNS, 2026).
 
 **Alumno:** `Catalina Simonovich`
 
@@ -29,6 +29,8 @@ docker compose up --build
 | Primero (cold start) | **~6–7 min**. La imputación de notas con el LLM tarda unos 6 min, porque el nivel gratuito obliga a espaciar las solicitudes; las reglas tardan ~5 s y el entrenamiento ~30 s | Se puede navegar el catálogo, ver la ficha y leer las reseñas desde el primer momento. Una tarjeta flotante muestra el progreso por etapas (Normalizando → Deduplicando → Reseñas → Imputando con IA, lote *x* de *y* → Entrenando recomendador → Listo). Las recomendaciones y los votos quedan bloqueados hasta que el sistema está `listo`, y se habilitan solos |
 | Siguientes (warm start) | ~20 s, casi todo de espera al healthcheck de Mongo | Todo habilitado desde el inicio |
 
+**Descarga del modelo local.** El primer `docker compose up` baja además la imagen oficial `ollama/ollama:0.40.21` (**3,47 GB** comprimida en amd64, 2,57 GB en arm64; Compose la descarga antes de crear los contenedores, como cualquier imagen) y, ya con el stack andando, el servicio `ollama-pull` descarga el modelo `qwen2.5:1.5b` (**986 MB**) al volumen `ollama_data`. Medido: 2 min a ~9 MB/s. **Ningún servicio espera esa descarga**: si alguien usa la traducción o el chat sin Gemini mientras tanto, la interfaz avisa que el modelo local se está descargando. En los arranques siguientes el modelo ya está en el volumen y `ollama-pull` solo verifica el manifiesto (~1,5 s). Para no usar el respaldo: `LLM_FALLBACK=none` (ver Variantes y la [sección 9](#dos-formas-de-integrar-un-llm-api-externa-y-modelo-local)).
+
 **Variantes**
 
 | Situación | Comando | Efecto |
@@ -36,7 +38,8 @@ docker compose up --build
 | Reiniciar sin perder nada | `docker compose down` y `docker compose up` | Warm start |
 | Reiniciar desde cero | `docker compose down -v` y `docker compose up --build` | Borra los volúmenes. Vuelve a limpiar y a entrenar, y consume **~54 solicitudes** del cupo diario de Gemini (una por lote de 40 reseñas) |
 | Desde cero sin gastar cupo | `docker compose --env-file /dev/null down -v` y `docker compose --env-file /dev/null up --build` (en PowerShell, `--env-file NUL`) | Compose no lee el `.env`. Las reglas corren completas y el paso del LLM queda `omitido`. Queda `listo` en ~1,5 min |
-| Sin `.env` | `docker compose up --build` | Funciona igual, pero sin imputación: las ~2.100 reseñas sin nota quedan con `rating: null` (se muestran sin estrellas y no participan de la personalización). La traducción solo sirve lo que ya esté en caché; el resto se muestra en el original con un aviso. El chat responde que falta la clave |
+| Sin `.env` | `docker compose up --build` | Funciona igual, pero sin imputación: las ~2.100 reseñas sin nota quedan con `rating: null` (se muestran sin estrellas y no participan de la personalización). La traducción y el chat responden con el **modelo local** (más lento y más simple) una vez que terminó de descargarse |
+| Sin el modelo local | `LLM_FALLBACK=none docker compose up` (en PowerShell, `$env:LLM_FALLBACK="none"` antes del comando), o `LLM_FALLBACK=none` en el `.env` | `ollama-pull` no descarga nada y `asistente-ia` no usa el respaldo: sin Gemini, la traducción solo sirve lo que ya está en caché y el chat responde que no está disponible. `ollama` queda corriendo sin modelo, sin uso de CPU |
 | Agregar el `.env` después | `docker compose up` | El agente corre **solo** el paso pendiente del LLM. El recomendador detecta el cambio y reentrena en segundo plano sin dejar de responder |
 
 > Después de un arranque con `--env-file`, los siguientes `up` sobre esa base también deben llevarlo si se quiere seguir sin LLM: el primer `up` con clave ejecuta el paso pendiente.
@@ -84,6 +87,8 @@ flowchart LR
     agente["agente-limpieza<br/><i>red_back · red_datos</i>"]
     recomendador["recomendador<br/>FastAPI<br/><i>red_back · red_datos</i>"]
     asistente["asistente-ia<br/>Fastify<br/><i>red_back · red_datos</i>"]
+    ollama["ollama<br/>qwen2.5:1.5b en CPU<br/><i>red_back</i>"]
+    pull["ollama-pull<br/><i>red_back, corre una vez</i>"]
 
     subgraph red_datos ["red_datos (internal: true)"]
         mongo[("mongo")]
@@ -91,6 +96,7 @@ flowchart LR
 
     prep["dataset-prep<br/>busybox<br/><i>sin red</i>"]
     gemini[["API de Gemini"]]
+    registry[["Biblioteca de Ollama"]]
 
     frontend -- "HTTP /api (proxy)" --> gateway
     gateway -- "publica review.nueva" --> rabbitmq
@@ -105,6 +111,9 @@ flowchart LR
     asistente -- "caché translations, lecturas del chat" --> mongo
     asistente -- "HTTP interno (herramientas del chat)" --> recomendador
     asistente -. "HTTPS (salida por red_back)" .-> gemini
+    asistente -- "HTTP interno (respaldo si Gemini falla)" --> ollama
+    pull -- "ollama pull (API de ollama)" --> ollama
+    ollama -. "descarga del modelo (salida por red_back)" .-> registry
     prep -. "copia ./dataset al volumen mongo_initdb (uid 999)" .-> mongo
 ```
 
@@ -115,7 +124,9 @@ flowchart LR
 | `ingesta-worker` | Consume `ingesta.reviews` y persiste cada reseña | Node 22 + TS + amqplib | `red_back`, `red_datos` |
 | `agente-limpieza` | Sanea el dataset con reglas y con Gemini, y registra la auditoría. Corre una vez y termina | Node 22 + TS + `@google/genai` | `red_back` (salida a Gemini), `red_datos` |
 | `recomendador` | Entrena el modelo híbrido y sirve los tops precalculados | Python 3.12 + FastAPI + scikit-learn + Surprise | `red_back`, `red_datos` |
-| `asistente-ia` | Traduce sinopsis y reseñas con Gemini, con caché en Mongo, y atiende el chat cinéfilo con herramientas sobre el catálogo y el recomendador | Node 22 + TS + Fastify + `@google/genai` | `red_back` (salida a Gemini), `red_datos` |
+| `asistente-ia` | Traduce sinopsis y reseñas con Gemini, con caché en Mongo, y atiende el chat cinéfilo con herramientas sobre el catálogo y el recomendador. Si Gemini no puede responder, usa el modelo local de `ollama` | Node 22 + TS + Fastify + `@google/genai` | `red_back` (salida a Gemini, HTTP a `ollama`), `red_datos` |
+| `ollama` | Sirve el modelo local `qwen2.5:1.5b` en CPU, respaldo de `asistente-ia`. Sin puertos publicados; `mem_limit: 3g` | `ollama/ollama:0.40.21` | `red_back` |
+| `ollama-pull` | Descarga `OLLAMA_MODEL` al volumen `ollama_data` cuando `ollama` está sano, y termina. Nadie depende de que termine | `ollama/ollama:0.40.21` | `red_back` |
 | `dataset-prep` | Copia `./dataset` (de solo lectura) al volumen `mongo_initdb`, con dueño uid 999. Corre en cada arranque y termina | `busybox:1.37.0` | ninguna (`network_mode: none`) |
 | `mongo` | Base `peliculas-proyectos`; en el primer arranque carga el dataset con `mongo-init.sh`, desde la copia de `dataset-prep` | `mongo:8.0.38` | `red_datos` |
 | `rabbitmq` | Broker, solo para la ingesta de reseñas | `rabbitmq:4.3.8-management-alpine` | `red_back` |
@@ -128,7 +139,7 @@ Python es la única excepción al stack TS: scikit-surprise y scikit-learn no ti
 
 - **`red_front`** contiene solo el frontend y el gateway. El frontend **no está en `red_datos`**, así que el DNS de Docker no resuelve `mongo` desde ese contenedor y no hay ruta hacia él. `scripts/verify-isolation.sh` lo comprueba: ejecuta `getent hosts mongo` dentro del frontend (tiene que fallar) y `wget http://gateway:3000/health` (tiene que responder).
 - **`red_datos`** es `internal: true`: Mongo no tiene salida a internet ni puertos publicados. Solo entran los servicios que leen o escriben datos.
-- **`red_back`** comunica a los servicios de backend (broker, HTTP interno del gateway al recomendador y a `asistente-ia`, y de `asistente-ia` al recomendador para las herramientas del chat) y da salida a internet al agente y a `asistente-ia` para llamar a Gemini.
+- **`red_back`** comunica a los servicios de backend (broker, HTTP interno del gateway al recomendador y a `asistente-ia`, y de `asistente-ia` al recomendador y a `ollama`) y da salida a internet al agente y a `asistente-ia` para llamar a Gemini, y a `ollama-pull` para descargar el modelo. `ollama` no está en `red_datos`: no lee datos, solo recibe texto de `asistente-ia`.
 - **El gateway es el único puente** entre el frontend y el resto. Ningún otro servicio publica puertos, salvo el panel de RabbitMQ, que se publica solo para la demo.
 
 ### Decisiones de comunicación
@@ -137,7 +148,7 @@ Python es la única excepción al stack TS: scikit-surprise y scikit-learn no ti
 |---|---|---|
 | RabbitMQ (`flix.reviews` → `ingesta.reviews`, DLQ `ingesta.reviews.dlq`) | Solo las reseñas: gateway → ingesta-worker | Absorbe ráfagas y desacopla la escritura del usuario. Es el único flujo de eventos de usuario. Acordado con la cátedra |
 | Documento `system_state` en Mongo, consultado periódicamente | Coordinación del agente con el recomendador, y estado para la interfaz | Ver abajo |
-| HTTP interno | Gateway → recomendador, gateway → `asistente-ia` y `asistente-ia` → recomendador | Consultas síncronas: el usuario espera la respuesta en la página. El chat responde en streaming (NDJSON) para mostrar el avance |
+| HTTP interno | Gateway → recomendador, gateway → `asistente-ia`, `asistente-ia` → recomendador y `asistente-ia` → `ollama` | Consultas síncronas: el usuario espera la respuesta en la página. El chat responde en streaming (NDJSON) para mostrar el avance |
 
 **Por qué `system_state` y no un evento en RabbitMQ:**
 
@@ -263,7 +274,13 @@ Las reseñas con nota `null` y un comentario real son una ambigüedad semántica
 |---|---:|---:|---:|---:|---:|
 | Reseñas | 188 (8,8%) | 84 (3,9%) | 718 (33,7%) | 640 (30,1%) | 499 (23,4%) |
 
-**Por qué una API externa y no un modelo local:** un modelo local obligaría a descargar varios GB en el primer arranque y a inferir en CPU en las máquinas de los docentes, lo que alargaría mucho el cold start. Un modelo chico, además, sigue peor un esquema JSON estricto. El nivel gratuito de Gemini no requiere tarjeta, y sin clave el sistema funciona igual.
+**Por qué el agente usa la API y el asistente tiene respaldo local:** el proyecto tiene un modelo local (`ollama`, [sección 9](#dos-formas-de-integrar-un-llm-api-externa-y-modelo-local)), pero el agente **no** lo usa:
+
+- **Tiempo:** imputar ~2.100 reseñas en CPU llevaría demasiado. Con `qwen2.5:1.5b` en la máquina de prueba (12 núcleos), cada texto corto tarda unos 2 s y la primera solicitud ~30 s mientras carga el modelo. Con lotes de 40 serían varios minutos por lote, y el cold start dejaría de ser de ~6 min.
+- **Calidad:** un modelo de 1.500 millones de parámetros sigue peor un esquema JSON estricto y matiza peor el tono de una reseña. Una nota mal imputada queda en la base y alimenta al recomendador; una traducción o una respuesta del chat flojas solo se leen una vez, y además la traducción se reemplaza cuando vuelve Gemini.
+- **Disponibilidad:** el modelo se descarga en segundo plano y puede no estar listo durante el cold start, justo cuando el agente lo necesitaría.
+
+Sin clave, el paso del LLM queda `omitido` y el próximo arranque con clave corre solo ese paso. El nivel gratuito de Gemini no requiere tarjeta.
 
 ---
 
@@ -447,7 +464,7 @@ En la ficha de cada película, junto a la sinopsis, un control **"🌐 Traducir:
 
 Medido: la ficha de *Blade Runner* (sinopsis + 10 reseñas) en una solicitud de ~3 s; recargarla, 25 ms desde la caché; la página 2, una solicitud solo con sus 3 reseñas nuevas. La sinopsis de *Spirited Away* (1.186 caracteres), que dentro de un lote volvía en inglés, se traduce al italiano en su propia solicitud.
 
-**Errores:** sin `LLM_API_KEY`, con el cupo diario agotado o con la API caída, `asistente-ia` responde `503` con el motivo (`no_api_key`, `quota_exhausted`, `llm_unavailable`) y la ficha muestra el original con el aviso "Traducción no disponible en este momento". Lo que ya estaba en caché se sigue sirviendo. Si el agente está usando el LLM en ese momento, una traducción puede fallar por el límite por minuto: la interfaz muestra el original y se puede reintentar más tarde.
+**Errores:** sin `LLM_API_KEY`, con el cupo diario agotado, con el límite por minuto o con la API caída, traduce el **modelo local** (ver [abajo](#dos-formas-de-integrar-un-llm-api-externa-y-modelo-local)). Si tampoco puede (respaldo desactivado o Ollama caído), `asistente-ia` responde `503` con el motivo (`no_api_key`, `quota_exhausted`, `rate_limited`, `llm_unavailable`, o `local_model_loading` mientras el modelo se descarga) y la ficha muestra el original con un aviso según el motivo. Lo que ya estaba en caché se sigue sirviendo.
 
 ### Asistente cinéfilo (chat con herramientas)
 
@@ -492,7 +509,51 @@ Ejemplo real: con *Spirited Away* abierta, "Contame sobre el director y otras pe
 
 **Mientras espera**, el panel muestra qué está haciendo, porque `asistente-ia` responde en NDJSON y avisa cada herramienta que empieza ("Buscando en el catálogo…", "Revisando tu historial…"); el gateway y Nginx pasan cada línea apenas llega. Una respuesta típica tarda de 5 a 15 s, casi todo por el espaciado entre solicitudes del nivel gratuito.
 
-**Errores:** sin `LLM_API_KEY`, con el cupo agotado, con el límite por minuto o con la API caída, el panel lo explica con un mensaje según el motivo y devuelve la pregunta al cuadro de texto para reintentarla.
+**Errores:** sin `LLM_API_KEY`, con el cupo agotado, con el límite por minuto o con la API caída, responde el **modelo local** (ver abajo). Si tampoco puede, el panel lo explica con un mensaje según el motivo (por ejemplo, "El modelo local se está descargando, probá en unos minutos") y devuelve la pregunta al cuadro de texto para reintentarla.
+
+### Dos formas de integrar un LLM: API externa y modelo local
+
+El proyecto usa las dos formas vistas en clase: **Gemini por API** como proveedor principal y **Ollama** (un modelo que corre en un contenedor del propio stack) como respaldo de `asistente-ia`.
+
+| Criterio | API externa (Gemini) | Modelo local (Ollama, `qwen2.5:1.5b` en CPU) |
+|---|---|---|
+| Calidad | Alta: sigue esquemas JSON, encadena herramientas, traduce con matices | Correcta para textos cortos; se confunde con varias rondas de herramientas y comete errores de vocabulario |
+| Latencia | ~3–4 s una ficha traducida, 5–15 s un mensaje del chat | ~2 s por texto corto, ~10–25 s un mensaje del chat; ~30 s la primera solicitud, mientras carga el modelo en memoria |
+| Costo | Gratis dentro del cupo del nivel gratuito, que es diario y compartido | Sin cupo: CPU y ~2,3 GB de RAM mientras el modelo está cargado; 3,5 GB de imagen y 1 GB de modelo para descargar |
+| Privacidad | Los textos salen a un servicio de terceros | Nada sale del stack (`ollama` solo sale a internet para descargar el modelo) |
+| Dependencia externa | Clave, red y disponibilidad de Google | Solo la primera descarga |
+
+**Por qué esta combinación:** Gemini da la mejor experiencia y el nivel gratuito alcanza para el uso normal. El modelo local cubre lo que Gemini no puede cubrir: los docentes sin `.env`, el cupo diario agotado (que comparten el agente, la traducción y el chat) o la API caída. El agente de limpieza sigue usando solo Gemini (ver [sección 5](#5-uso-del-llm-en-el-agente)).
+
+**Modelo elegido: `qwen2.5:1.5b`** (verificado en la biblioteca de Ollama; 986 MB, cuantizado Q4_K_M). La familia Qwen 2.5 está entrenada para más de 29 idiomas, entre ellos español, portugués, francés e italiano, y con 1.500 millones de parámetros genera ~25 tokens por segundo en CPU (medido). Alternativas descartadas: `llama3.2:1b` (1,3 GB, más grande y con peor español en las pruebas publicadas), `gemma3:1b` (806 MB, pero orientado al inglés), `qwen2.5:3b` (1,9 GB, el doble de lento en CPU), y `qwen3`, `qwen3.5` y `gemma4`, que razonan antes de responder (*thinking*) y en CPU suman segundos sin mejorar una traducción. Se cambia con `OLLAMA_MODEL`.
+
+**Cuándo se usa el respaldo** (`asistente-ia`, [`src/fallback.ts`](services/asistente-ia/src/fallback.ts)): cuando Gemini falla con `no_api_key`, `quota_exhausted`, `rate_limited` o `llm_unavailable`, `LLM_FALLBACK` es `ollama` (el default) y `GET /api/tags` de Ollama lista el modelo. Si Ollama responde pero el modelo todavía no está, `503` con `local_model_loading`; si Ollama no responde, el `503` del motivo original. Las dos partes comparten el presupuesto de ~50 s por solicitud.
+
+**Traducción con el modelo local**
+
+- Un texto por solicitud, con [instrucciones propias](services/asistente-ia/prompts/translate-local.md), cortas y en texto plano (un modelo chico sigue peor un JSON con varios textos).
+- **Solo textos cortos** (hasta 800 caracteres): si la sinopsis completa (`fullplot`) es larga, se traduce la breve (`plot`), y la ficha lo indica ("Traducido por IA local (sinopsis breve)"; "Ver original" muestra la breve en inglés). Una reseña larga queda en el original.
+- La **misma validación** que con Gemini (no igual al original, idioma correcto), sin reintento.
+- Lo que no entra en el presupuesto de ~50 s queda en el original y se traduce en la próxima visita.
+- **Caché:** se guarda en `translations` con `provider: "ollama"`. **Política:** esas entradas se sirven solo mientras Gemini no puede responder. Cuando Gemini vuelve, cuentan como faltantes: la próxima vez que alguien abre la ficha, Gemini las traduce y el upsert las reemplaza. Así el cupo no se gasta en retraducir fichas que nadie mira.
+
+**Chat con el modelo local: RAG simple.** Un modelo de 1.500 millones de parámetros no maneja bien varias rondas de herramientas, así que `asistente-ia` arma el contexto él mismo ([`src/chat/local-chat.ts`](services/asistente-ia/src/chat/local-chat.ts)) y el modelo responde en **una sola** llamada:
+
+- **Búsquedas** con la herramienta `search_movies` del chat a partir del mensaje: géneros en español ("terror", "ciencia ficción"), décadas o años ("los 90", "1999"), nombres y títulos (texto entre comillas o con mayúsculas) y palabras sueltas. Sin nada reconocible, las más votadas.
+- **La película abierta** (`get_movie`) y sus **similares del recomendador** (`get_similar`, con sinopsis para que el modelo no las invente), y el **historial del usuario** elegido (`get_user_history`).
+- Las [instrucciones](services/asistente-ia/prompts/chat-local.md) le piden usar solo esas películas y el formato `[[movie:<id>|Título]]`, que se valida contra Mongo igual que con Gemini. Si al modelo se le cae un corchete, se repara antes de validar, y cada enlace lleva el título del catálogo.
+
+**En la interfaz**
+
+- En la ficha, la etiqueta pasa a **"✦ Traducido por IA local"** (en ámbar). Si la traducción tarda más de 6 s, el aviso de carga dice que puede tardar hasta un minuto.
+- En el chat, apenas `asistente-ia` cambia de proveedor (línea `{"type":"provider","provider":"ollama"}` del NDJSON), el panel muestra el aviso **"Usando el modelo local: las respuestas pueden ser más lentas y simples"** y el estado "El modelo local está escribiendo… puede tardar hasta un minuto". Cada respuesta lleva debajo **"Respuesta del modelo local"**.
+
+**Medido** (`asistente-ia` sin clave, 12 núcleos):
+
+- Ficha de *The Wizard of Oz* (sinopsis + 10 reseñas): 50 s la primera vez, de los que ~30 s son la carga del modelo y después ~2 s por texto; entraron 10 de 11 textos. Traducción correcta en general, con errores de vocabulario: *"atrapados en el camino de un tornillo"* (tornado), *"el Señor Mágico de Oz"* (el Mago de Oz). Con Gemini de vuelta, la misma ficha se tradujo en 4 s en una solicitud y reemplazó las 10 entradas locales.
+- Chat: "Recomendame algo de ciencia ficción de los 90", 25 s: *Terminator 2*, *Jurassic Park*, *Twelve Monkeys*, *Independence Day* y *Men in Black*, cada una con su sinopsis. "¿Qué me recomendás parecido a esta película?" desde *The Wizard of Oz*, 24 s: la lista del recomendador (*Return to Oz*, *Oz the Great and Powerful*, *Stardust*…).
+- Memoria de `ollama`: ~0,6 GB sin el modelo cargado, ~2,25 GB con el modelo cargado y durante una inferencia. El modelo se descarga de memoria a los 30 min sin uso.
+- Warm start con el modelo ya descargado: `listo` en 23 s (19 s sin los dos servicios de Ollama).
 
 ---
 
@@ -503,7 +564,7 @@ Con el stack levantado (`docker compose up`), salvo `test-all.sh`, que solo nece
 | Script | Comprueba | Cómo |
 |---|---|---|
 | [`scripts/test-all.sh`](scripts/test-all.sh) | Los tests unitarios de los cinco servicios con lógica propia (ver abajo); falla si alguno falla | `bash scripts/test-all.sh` |
-| [`scripts/verify-isolation.sh`](scripts/verify-isolation.sh) | El frontend no resuelve `mongo` y sí alcanza al gateway; el gateway y el worker resuelven `mongo`; el worker no ve al frontend; `asistente-ia` y el frontend no se resuelven entre sí | `bash scripts/verify-isolation.sh` |
+| [`scripts/verify-isolation.sh`](scripts/verify-isolation.sh) | El frontend no resuelve `mongo` y sí alcanza al gateway; el gateway y el worker resuelven `mongo`; el worker no ve al frontend; `asistente-ia` y el frontend no se resuelven entre sí; el frontend no resuelve `ollama`, `ollama` no está en `red_datos` y `asistente-ia` sí lo resuelve | `bash scripts/verify-isolation.sh` |
 | [`scripts/verify-clean.sh`](scripts/verify-clean.sh) | Cero anomalías después de la limpieza: tipos, rangos, huérfanas, votos duplicados, anónimas e índice único parcial | `bash scripts/verify-clean.sh` |
 | [`scripts/bench-recs.sh`](scripts/bench-recs.sh) | p50 y p95 de recomendaciones y similares (200 consultas por endpoint); falla si p95 ≥ 100 ms | `bash scripts/bench-recs.sh` |
 | [`scripts/bench-search.sh`](scripts/bench-search.sh) | p50 y p95 de 50 búsquedas variadas; falla si p95 ≥ 300 ms | `bash scripts/bench-search.sh` |
@@ -511,12 +572,12 @@ Con el stack levantado (`docker compose up`), salvo `test-all.sh`, que solo nece
 
 ### Tests automatizados
 
-`scripts/test-all.sh` construye en paralelo la etapa `test` del Dockerfile de cada servicio (`docker build --target test`) y muestra el resultado de cada uno. Los tests corren dentro de Docker, así que no hace falta tener Node ni Python instalados. La etapa `test` no forma parte de la imagen de producción: Vitest y pytest no llegan a las imágenes que levanta `docker compose`. Ningún test usa Mongo, RabbitMQ ni la API de Gemini: las dependencias externas se reemplazan por dobles en memoria, y el SDK de Gemini, por un mock. Tarda unos 12 s con la caché de Docker caliente.
+`scripts/test-all.sh` construye en paralelo la etapa `test` del Dockerfile de cada servicio (`docker build --target test`) y muestra el resultado de cada uno. Los tests corren dentro de Docker, así que no hace falta tener Node ni Python instalados. La etapa `test` no forma parte de la imagen de producción: Vitest y pytest no llegan a las imágenes que levanta `docker compose`. Ningún test usa Mongo, RabbitMQ, Ollama ni la API de Gemini: las dependencias externas se reemplazan por dobles en memoria, y el SDK de Gemini, por un mock. Tarda unos 12 s con la caché de Docker caliente.
 
 | Servicio | Herramienta | Tests | Qué cubren |
 |---|---|---:|---|
 | `agente-limpieza` | Vitest (+ `tsc` estricto sobre los tests) | 113 | Cada regla con valores reales del dataset: años (`"1981è"`, `"circa 1934"`, negativos), duraciones (`"100 min"`, `"1h 15m"`, negativas), géneros con `,` `/` `\|`, IMDb (`"1,109,724"`, fuera de rango), fechas (`DD/MM/YYYY`, ISO, timestamp, `"yesterday"`), comentarios basura frente a cortos legítimos, usuarios anónimos y votos duplicados. Clave de deduplicación, incluidos los pares que **no** se fusionan, y elección del título. Validación de la respuesta del LLM (JSON inválido, ids ajenos, notas fuera de rango), reintento de los ítems faltantes, cero solicitudes sin reseñas pendientes, y manejo de 429 por minuto, cupo diario agotado y clave inválida |
-| `asistente-ia` | Vitest (+ `tsc` estricto sobre los tests) | 37 | Chat con Gemini mockeado: cada herramienta contra un catálogo de prueba (filtros y orden de la búsqueda, resumen de reseñas, filmografía, historial solo del usuario de la conversación, recomendador caído), el límite de 3 rondas con la respuesta final sin herramientas, el tope de llamadas por ronda, la validación de `[[movie:…]]` (ids inexistentes o mal formados a texto plano), cada error del LLM con su motivo y el stream NDJSON de `POST /chat` (líneas de herramienta, respuesta, error a mitad de camino y `400`) |
+| `asistente-ia` | Vitest (+ `tsc` estricto sobre los tests) | 63 | Elección de proveedor con Gemini y Ollama mockeados: cada motivo de falla (`no_api_key`, `quota_exhausted`, `rate_limited`, `llm_unavailable`) pasa al modelo local en la traducción y en el chat, el modelo sin descargar responde `local_model_loading`, Ollama caído conserva el motivo de Gemini y `LLM_FALLBACK=none` no usa respaldo. Del respaldo: la sinopsis breve en lugar de la larga, el rechazo de una traducción en inglés, la política de caché (lo local se sirve con Gemini caído y Gemini lo reemplaza al volver), el contexto del RAG (búsquedas a partir del mensaje, película abierta e historial) y la reparación de enlaces. Chat con Gemini mockeado: cada herramienta contra un catálogo de prueba (filtros y orden de la búsqueda, resumen de reseñas, filmografía, historial solo del usuario de la conversación, recomendador caído), el límite de 3 rondas con la respuesta final sin herramientas, el tope de llamadas por ronda, la validación de `[[movie:…]]` (ids inexistentes o mal formados a texto plano), cada error del LLM con su motivo y el stream NDJSON de `POST /chat` (líneas de herramienta, respuesta, error a mitad de camino y `400`) |
 | `gateway` | Vitest | 43 | `POST /api/chat`: reenvío del stream, cada causa de `400`, `503 not_ready` en el cold start, límite por cliente (`429` con `Retry-After`, independiente por IP, sin contar los inválidos) y `503` de `asistente-ia`. `POST /api/reviews`: 202, cada causa de 400 y los 503 (fase no `listo`, broker sin conectar o sin confirmar). Búsqueda: orden por relevancia (título, personas, género o año; votos dentro de cada nivel), motivo del resultado, filtro por género, caracteres de expresiones regulares como texto literal y paginado. Recomendaciones: el título de la película de referencia en cada tipo de motivo que la tiene, `null` si ya no existe |
 | `ingesta-worker` | Vitest | 21 | Validación del mensaje `review.nueva`, ACK de los válidos y envío a la DLQ (sin reencolar) de los inválidos y de los de películas inexistentes. Construcción del upsert por `{movie_id, user_id}` con `createdAt` |
 | `recomendador` | pytest | 33 | Fórmula WR de IMDb, normalización min-max, el score como suma ponderada de las tres partes y el peso de cada una, la exclusión de las películas ya vistas, el fallback por popularidad para un usuario sin reseñas y un SVD entrenado sobre un dataset mínimo armado en el test. MMR: con λ = 1 no cambia el orden, con λ menor baja la similitud dentro de la lista, y la siembra penaliza sin devolverse. Clave de saga y tope por saga o director en los similares. Elección de cada tipo de motivo |
@@ -534,7 +595,7 @@ El código se desarrolló con **Claude Code** a partir de prompts numerados y ve
 ```
 .
 ├── docker-compose.yml
-├── .env.example            # LLM_API_KEY y LLM_MODEL (el .env real se entrega por Moodle)
+├── .env.example            # LLM_API_KEY, LLM_MODEL y el respaldo local (el .env real se entrega por Moodle)
 ├── dataset/                # provisto por la cátedra (mongo-init.sh + dumps)
 ├── docs/
 │   ├── contratos.md        # colas, mensajes, system_state, auditoría y endpoints
@@ -550,5 +611,5 @@ El código se desarrolló con **Claude Code** a partir de prompts numerados y ve
     ├── ingesta-worker/     # consumidor de RabbitMQ
     ├── agente-limpieza/    # reglas + Gemini (prompts/ con las instrucciones)
     ├── recomendador/       # FastAPI + scikit-learn + Surprise (app/, evaluate.py)
-    └── asistente-ia/       # traducción y chat con Gemini (prompts/ con las instrucciones y las herramientas)
+    └── asistente-ia/       # traducción y chat con Gemini y respaldo en Ollama (prompts/ con las instrucciones y las herramientas)
 ```

@@ -15,9 +15,16 @@ ansi="$(printf '\033')\[[0-9;]*m"
 
 pids=()
 for service in "${SERVICES[@]}"; do
+  # The services that import packages/catalog-search get it as an additional build context,
+  # like in docker-compose.yml.
+  extra=()
+  case "$service" in
+    gateway) extra=(--build-context catalog-search=packages/catalog-search) ;;
+  esac
   # --no-cache-filter runs the tests again even if nothing changed; cacheonly exports no image.
+  # ${extra[@]+...} keeps an empty array from failing under `set -u` in bash 3.2 (macOS).
   docker build --target test --no-cache-filter test --output type=cacheonly --progress=plain \
-    "services/$service" >"$logs/$service.log" 2>&1 &
+    ${extra[@]+"${extra[@]}"} "services/$service" >"$logs/$service.log" 2>&1 &
   pids+=($!)
 done
 

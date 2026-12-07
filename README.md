@@ -2,7 +2,7 @@
 
 Catálogo de películas con microservicios orquestados por Docker Compose, que incluye un agente de limpieza con LLM, un recomendador híbrido e ingesta asincrónica por RabbitMQ. Proyecto final de Tópicos Avanzados de Desarrollo Web (DCIC-UNS, 2026).
 
-**Integrantes:** `<completar>`
+**Alumno:** `Catalina Simonovich`
 
 ---
 

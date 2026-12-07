@@ -33,7 +33,8 @@ Un único documento, `_id: "global"`. Las fechas se guardan como `Date` de BSON 
     "steps": {
       "rules": "pendiente | en_progreso | terminado",
       "llm":   "pendiente | en_progreso | terminado | omitido | fallido"
-    }
+    },
+    "progress": { "step": "imputacion_llm", "current": 12, "total": 54 }
   },
   "recommender": { "status": "esperando | entrenando | listo", "trainedAt": "<fecha>", "modelVersion": "<string>", "dataWatermark": "<fecha>" },
   "updatedAt": "<fecha>"
@@ -49,6 +50,7 @@ Un único documento, `_id: "global"`. Las fechas se guardan como `Date` de BSON 
 | Campo | Escribe | Cuándo |
 |---|---|---|
 | `cleaning.*` | agente-limpieza | `en_progreso` + `startedAt` al empezar; `terminado` + `finishedAt` al terminar; `steps.*` al empezar y terminar cada paso; `finishedAt` de nuevo si una corrida posterior cambia datos |
+| `cleaning.progress` | agente-limpieza | ver [Progreso de la limpieza](#progreso-de-la-limpieza) |
 | `phase: "curando"` | agente-limpieza | al empezar la limpieza |
 | `phase: "indexando"` | agente-limpieza | al terminar la limpieza |
 | `phase: "indexando"` | recomendador | solo al **re**entrenar con la limpieza ya terminada (modelo perdido), para que el sistema no figure `listo` mientras no puede recomendar |
@@ -57,6 +59,15 @@ Un único documento, `_id: "global"`. Las fechas se guardan como `Date` de BSON 
 | `phase: "listo"` | recomendador | al terminar de entrenar o de cargar el modelo |
 
 El gateway **solo lee** `system_state`.
+
+### Progreso de la limpieza
+
+`cleaning.progress` dice en qué paso está la corrida en curso, para que la interfaz muestre el avance del cold start:
+
+- `step`: el nombre del paso, el mismo de `audit_summary.runs[].steps[].step` (`normalizar_peliculas`, `deduplicar_peliculas`, `normalizar_resenas`, `comentarios_basura`, `resenas_huerfanas`, `votos_duplicados`, `imputacion_llm`).
+- `current` / `total`: en `imputacion_llm`, lotes enviados al LLM y lotes totales (`total` es `0` si no hay reseñas pendientes); en los pasos de reglas, `null`.
+
+Se escribe al empezar cada paso y después de cada lote del LLM: como mucho una escritura cada `LLM_MIN_INTERVAL_MS`, porque los lotes van espaciados. Se borra al empezar una corrida `completa` y al terminar cualquier corrida. Las corridas `forzada` y `solo_llm` también lo escriben, pero con la fase en `listo` la interfaz no lo muestra. La etapa de entrenamiento no tiene progreso propio: es la fase `indexando`.
 
 ### `dataWatermark`
 
@@ -303,7 +314,7 @@ Base: `http://asistente-ia:3100`. Solo lo llama el gateway.
 
 | Método y ruta | Respuesta |
 |---|---|
-| `GET /api/status` | `200` con `mongo`, `rabbitmq`, `counts`, `phase`, `cleaning` y `recommender` (`null` si no hay dato). `rabbitmq` es `true` cuando hay un canal listo para publicar |
+| `GET /api/status` | `200` con `mongo`, `rabbitmq`, `counts`, `phase`, `cleaning` (con `progress` mientras corre la limpieza) y `recommender` (`null` si no hay dato). `rabbitmq` es `true` cuando hay un canal listo para publicar. `counts`: `movies`, `reviews` y `users` (usuarios identificados con al menos una reseña; sale de la misma agregación que `GET /api/users` y se cachea igual); `null` sin Mongo |
 | `GET /api/movies?search=&genre=&page=&pageSize=` | `200 {"items", "total", "page", "pageSize"}`. Ítems: `_id`, `title`, `year`, `poster`, `genres`, `imdb.rating`. `genre`: género exacto, combinable con `search`; `page` ≥ 1; `pageSize` 1–50 (default 24). Sin `search`, ordenados por `imdb.votes` descendente. Con `search`, ver [Búsqueda del catálogo](#búsqueda-del-catálogo) |
 | `GET /api/genres` | `200 ["Action", ...]`, géneros distintos ordenados. Se cachea en memoria una vez que la fase es `listo` |
 | `GET /api/movies/:id` | `200` con el documento completo de la película; `400 {"error": "invalid_id"}` si el id no es un ObjectId; `404 {"error": "not_found"}` si no existe |

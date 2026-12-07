@@ -6,6 +6,7 @@ export const RULES: { id: string; label: string; entity: 'movie' | 'review' }[] 
   { id: 'genres_normalized', label: 'Géneros normalizados', entity: 'movie' },
   { id: 'imdb_normalized', label: 'Datos de IMDb normalizados', entity: 'movie' },
   { id: 'movie_deduplicated', label: 'Películas duplicadas fusionadas', entity: 'movie' },
+  { id: 'title_from_duplicate', label: 'Títulos tomados de una copia duplicada', entity: 'movie' },
   { id: 'review_anonymized', label: 'Reseñas anónimas', entity: 'review' },
   { id: 'rating_normalized', label: 'Notas convertidas a número', entity: 'review' },
   { id: 'rating_out_of_range', label: 'Notas fuera de rango', entity: 'review' },

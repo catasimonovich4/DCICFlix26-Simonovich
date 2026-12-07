@@ -162,6 +162,7 @@ Las escribe el agente de limpieza; el gateway solo las lee.
 | `title_trimmed`, `year_normalized`, `runtime_normalized`, `genres_normalized` | movie | valor del campo → valor normalizado |
 | `imdb_normalized` | movie | `{ rating?, votes? }` → mismos campos normalizados |
 | `movie_deduplicated` | movie | `{ movieId }` (copia eliminada) → `{ winnerId, reviewsReassigned }` |
+| `title_from_duplicate` | movie | título de la copia ganadora → título mejor escrito de otra copia del grupo (mayúsculas y artículo inicial) |
 | `review_anonymized` | review | `{ user_id }` → `{ user_id: null, anonymous: true }` |
 | `rating_normalized`, `rating_out_of_range`, `date_normalized` | review | valor del campo → valor normalizado |
 | `junk_comment` | review | `{ comment }` → `{ comment: null }`, o `{ comment, rating }` → `"eliminada"` |
@@ -178,7 +179,7 @@ Las escribe el agente de limpieza; el gateway solo las lee.
 {
   "_id": "global",
   "totals": { "year_normalized": 411, "...": 0 },
-  "movies":  { "before": 19842, "after": 19151 },
+  "movies":  { "before": 19842, "after": 19150 },
   "reviews": { "before": 61488, "after": 60665 },
   "runs": [
     {

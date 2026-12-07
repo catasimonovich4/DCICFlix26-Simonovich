@@ -35,7 +35,7 @@ const RESPONSE_SCHEMA = {
 };
 
 /** Keeps only well-formed items whose id belongs to the batch. */
-function parseResponse(text: string, batch: PendingReview[]): Map<string, Imputation> {
+export function parseResponse(text: string, batch: PendingReview[]): Map<string, Imputation> {
   const ids = new Set(batch.map(({ _id }) => _id.toHexString()));
   const valid = new Map<string, Imputation>();
   let items: unknown;
@@ -56,7 +56,7 @@ function parseResponse(text: string, batch: PendingReview[]): Map<string, Imputa
 }
 
 /** One request for the batch, then one retry with the items that came back missing or invalid. */
-async function rateBatch(client: GeminiClient, prompt: string, batch: PendingReview[]): Promise<Map<string, Imputation>> {
+export async function rateBatch(client: GeminiClient, prompt: string, batch: PendingReview[]): Promise<Map<string, Imputation>> {
   const results = new Map<string, Imputation>();
   let remaining = batch;
   for (let attempt = 1; attempt <= 2 && remaining.length > 0; attempt++) {

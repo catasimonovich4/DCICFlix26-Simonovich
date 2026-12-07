@@ -198,7 +198,8 @@ Las reglas se aplican en memoria y en orden: cada una ve el resultado de la ante
 | `runtime_normalized` | `"120 min"`, `"1h 35m"`, negativos | Minutos enteros; valor absoluto a los negativos; lo no interpretable queda `null` | 333 |
 | `genres_normalized` | `"Action, Drama"`, separadores `/` y `\|`, duplicados | `string[]` sin duplicados | 662 |
 | `imdb_normalized` | `imdb.rating` / `imdb.votes` como string (`"1,109,724"`) o fuera de rango | Números; rating fuera de 0–10 a `null` (268 casos) | 804 |
-| `movie_deduplicated` | Copias de la misma película (título normalizado + año + primer director) | Conserva la copia más completa, **reasigna sus reseñas** (2.292) y borra las demás | 691 |
+| `movie_deduplicated` | Copias de la misma película: título normalizado (minúsculas, sin acentos, sin puntuación y sin artículo inicial en inglés) + año + primer director | Conserva la copia más completa, **reasigna sus reseñas** (2.294) y borra las demás | 692 |
+| `title_from_duplicate` | La copia ganadora tiene un título peor escrito que otra copia del grupo | Toma el título con mayúsculas correctas y artículo: `Cross of Iron` → `The Cross of Iron` | 1 |
 | `review_anonymized` | `user_id` fuera de `usr_0001`…`usr_2000` (`""`, `usr_0000`, …) | `user_id: null`, `anonymous: true` | 459 |
 | `rating_normalized` | Nota guardada como texto | Número; si no es numérica, `null` | 873 |
 | `rating_out_of_range` | Nota fuera de 1–5 | `null`, para que la infiera el LLM | 1.211 |
@@ -208,7 +209,7 @@ Las reglas se aplican en memoria y en orden: cada una ve el resultado de la ante
 | `duplicate_vote_resolved` | Más de un voto del mismo usuario a la misma película | Gana el más reciente. Después se crea el índice único parcial `{movie_id, user_id}` | 473 |
 | `rating_imputed_llm` | Nota `null` con comentario real | Gemini infiere la nota 1–5 con una justificación | 2.129 |
 
-**Resultado:** películas de 19.842 a **19.151**; reseñas de 61.488 a **60.665**; 0 reseñas sin nota ni imputaciones fallidas. La corrida de reglas tardó 4,9 s; el paso del LLM, 356 s.
+**Resultado:** películas de 19.842 a **19.150**; reseñas de 61.488 a **60.665**; 0 reseñas sin nota ni imputaciones fallidas. La corrida de reglas tardó 4,9 s; el paso del LLM, 356 s.
 
 **Decisiones**
 
@@ -219,7 +220,19 @@ Las reglas se aplican en memoria y en orden: cada una ve el resultado de la ante
 | Fechas `DD/MM/YYYY` siempre día/mes | Las 105 fechas no ambiguas del dataset tienen el día primero, y ninguna el mes primero. Las ambiguas (como 03/04) se leen igual |
 | Notas de IMDb fuera de rango a `null` | Valores como `60`, `70` o `-1`: `60` podría ser 6,0 o no, y `-1` es un marcador. Corregirlos sería adivinar. Con `null`, la película recibe la media en el cálculo de calidad (WR) |
 | Comentarios cortos legítimos conservados | `ok`, `good` y `nice` son opiniones. Solo se descartan los marcadores vacíos y el ruido de teclado |
-| Deduplicación con reasignación | Borrar una copia sin mover sus reseñas habría creado 2.292 huérfanas |
+| Deduplicación con reasignación | Borrar una copia sin mover sus reseñas habría creado 2.294 huérfanas |
+| Clave exacta sobre el título normalizado, sin comparación difusa | Ver el análisis de abajo |
+
+**Análisis de la deduplicación.** Sobre el dataset crudo, la clave título + año + primer director ya encontraba 691 de las 692 fusiones. El único caso real que se le escapaba era una variante con artículo inicial: `The Cross of Iron` / `Cross of Iron` (1977, Sam Peckinpah). Por eso la clave ahora compara el título sin acentos, puntuación ni artículo inicial en inglés (`the`, `a`, `an`, también en la forma `Title, The`), y la copia que sobrevive se queda con el título mejor escrito del grupo. Se probó además una comparación difusa por similitud de texto, y se descartó porque fusiona películas distintas del mismo año y director:
+
+| Par que **no** se fusiona | Año, director | Por qué son distintas |
+|---|---|---|
+| `Nymphomaniac: Vol. I` / `Nymphomaniac: Vol. II` | 2013, Lars von Trier | Las dos partes de la película, estrenadas por separado |
+| `Infernal Affairs 2` / `Infernal Affairs 3` | 2003, Wai-Keung Lau | Precuela y secuela, rodadas y estrenadas el mismo año |
+| `The Disappearance of Eleanor Rigby: Her` / `Him` | 2013, Ned Benson | La misma historia contada desde cada personaje: dos películas |
+| `Tai Chi Hero` / `Tai Chi Zero` | 2012, Stephen Fung | Primera y segunda parte de una trilogía |
+
+Estos títulos difieren en un número, una letra o una palabra corta, justo lo que una similitud alta pasa por alto. Con la clave exacta quedan separados, y los tests (`scripts/test-all.sh`) lo comprueban caso por caso.
 
 **Idempotencia:** `CLEANING_FORCE=true` vuelve a correr todo; sobre datos limpios produce **0 cambios**. Cada paso marca su avance en `system_state.cleaning.steps`, y una corrida interrumpida se retoma en el siguiente arranque.
 
@@ -266,7 +279,7 @@ Las reseñas con nota `null` y un comentario real son una ambigüedad semántica
 
 | Medición | Valor |
 |---|---|
-| Películas / con al menos una reseña / **sin reseñas** | 19.151 / 12.231 / **6.920 (36%)** |
+| Películas / con al menos una reseña / **sin reseñas** | 19.150 / 12.230 / **6.920 (36%)** |
 | Reseñas válidas por película reseñada | 4,9 de media; el 40% tiene una sola |
 | Usuarios / reseñas por usuario | 2.000 / 30,1 de media (entre 10 y 75) |
 | Densidad de la matriz usuario × película | **0,157%** |
@@ -414,15 +427,27 @@ El chat cinéfilo (la otra funcionalidad deseable de la sección 8 del enunciado
 
 ## 10. Verificación
 
-Con el stack levantado (`docker compose up`). En Windows, correrlos con Git Bash.
+Con el stack levantado (`docker compose up`), salvo `test-all.sh`, que solo necesita Docker. En Windows, correrlos con Git Bash.
 
 | Script | Comprueba | Cómo |
 |---|---|---|
+| [`scripts/test-all.sh`](scripts/test-all.sh) | Los tests unitarios de los cuatro servicios con lógica propia (ver abajo); falla si alguno falla | `bash scripts/test-all.sh` |
 | [`scripts/verify-isolation.sh`](scripts/verify-isolation.sh) | El frontend no resuelve `mongo` y sí alcanza al gateway; el gateway y el worker resuelven `mongo`; el worker no ve al frontend; `asistente-ia` y el frontend no se resuelven entre sí | `bash scripts/verify-isolation.sh` |
 | [`scripts/verify-clean.sh`](scripts/verify-clean.sh) | Cero anomalías después de la limpieza: tipos, rangos, huérfanas, votos duplicados, anónimas e índice único parcial | `bash scripts/verify-clean.sh` |
 | [`scripts/bench-recs.sh`](scripts/bench-recs.sh) | p50 y p95 de recomendaciones y similares (200 consultas por endpoint); falla si p95 ≥ 100 ms | `bash scripts/bench-recs.sh` |
 | [`scripts/bench-search.sh`](scripts/bench-search.sh) | p50 y p95 de 50 búsquedas variadas; falla si p95 ≥ 300 ms | `bash scripts/bench-search.sh` |
 | [`services/recomendador/evaluate.py`](services/recomendador/evaluate.py) | RMSE, precision@10 y recall@10 del híbrido frente a sus componentes y a la popularidad | `docker compose exec recomendador python evaluate.py` |
+
+### Tests automatizados
+
+`scripts/test-all.sh` construye en paralelo la etapa `test` del Dockerfile de cada servicio (`docker build --target test`) y muestra el resultado de cada uno. Los tests corren dentro de Docker, así que no hace falta tener Node ni Python instalados. La etapa `test` no forma parte de la imagen de producción: Vitest y pytest no llegan a las imágenes que levanta `docker compose`. Ningún test usa Mongo, RabbitMQ ni la API de Gemini: las dependencias externas se reemplazan por dobles en memoria, y el SDK de Gemini, por un mock. Tarda unos 12 s con la caché de Docker caliente.
+
+| Servicio | Herramienta | Tests | Qué cubren |
+|---|---|---:|---|
+| `agente-limpieza` | Vitest (+ `tsc` estricto sobre los tests) | 113 | Cada regla con valores reales del dataset: años (`"1981è"`, `"circa 1934"`, negativos), duraciones (`"100 min"`, `"1h 15m"`, negativas), géneros con `,` `/` `\|`, IMDb (`"1,109,724"`, fuera de rango), fechas (`DD/MM/YYYY`, ISO, timestamp, `"yesterday"`), comentarios basura frente a cortos legítimos, usuarios anónimos y votos duplicados. Clave de deduplicación, incluidos los pares que **no** se fusionan, y elección del título. Validación de la respuesta del LLM (JSON inválido, ids ajenos, notas fuera de rango), reintento de los ítems faltantes, cero solicitudes sin reseñas pendientes, y manejo de 429 por minuto, cupo diario agotado y clave inválida |
+| `gateway` | Vitest | 21 | `POST /api/reviews`: 202, cada causa de 400 y los 503 (fase no `listo`, broker sin conectar o sin confirmar). Búsqueda: orden por relevancia (título, personas, género o año; votos dentro de cada nivel), motivo del resultado, filtro por género, caracteres de expresiones regulares como texto literal y paginado |
+| `ingesta-worker` | Vitest | 21 | Validación del mensaje `review.nueva`, ACK de los válidos y envío a la DLQ (sin reencolar) de los inválidos y de los de películas inexistentes. Construcción del upsert por `{movie_id, user_id}` con `createdAt` |
+| `recomendador` | pytest | 11 | Fórmula WR de IMDb, normalización min-max, el score como suma ponderada de las tres partes y el peso de cada una, el motivo (`porque_te_gusto` / `popular`), la exclusión de las películas ya vistas, el fallback por popularidad para un usuario sin reseñas y un SVD entrenado sobre un dataset mínimo armado en el test |
 
 ---
 
@@ -444,7 +469,7 @@ El código se desarrolló con **Claude Code** a partir de prompts numerados y ve
 │   ├── evaluacion.md       # evaluación offline del recomendador
 │   ├── capturas/           # capturas de la interfaz para este README
 │   └── prompts/            # prompts de cada tarea
-├── scripts/                # verify-*.sh y bench-*.sh
+├── scripts/                # test-all.sh, verify-*.sh y bench-*.sh
 └── services/
     ├── frontend/           # React + Vite, servido por Nginx
     ├── gateway/            # Fastify

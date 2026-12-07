@@ -1,0 +1,49 @@
+# Prompt 09 — Traducción multilingüe con LLM (servicio `asistente-ia`)
+
+Leé `CLAUDE.md` y `docs/contratos.md` antes de empezar. Seguí las reglas de "Flujo de Git" y "Cupo del LLM". Rama: `feat/traduccion`, creada desde `develop` actualizado.
+
+**Objetivo:** cubrir la funcionalidad deseable de la sección 8 del enunciado, la traducción de los textos del catálogo con un LLM, **cuidando el cupo gratuito de Gemini**, que comparte con el agente de limpieza.
+
+## 1. Nuevo servicio `asistente-ia` (Node + TS, mismas convenciones)
+- Redes `red_back` (para que lo llame el gateway y para salir a internet) y `red_datos` (caché en Mongo). Sin puertos publicados. Con healthcheck. Depende de mongo sano.
+- Reutilizá el **mismo patrón** de cliente Gemini del agente: SDK `@google/genai`, `LLM_API_KEY` / `LLM_MODEL` con defaults en el compose, reintentos con backoff ante 429 o 5xx, y un intervalo mínimo entre solicitudes. No copies código muerto.
+- **Endpoint interno** `POST /translate`:
+  - entrada: `{ lang, items: [{ key, text }] }`, donde `key` identifica el texto (por ejemplo, `movie:<id>:plot`, `movie:<id>:fullplot` o `review:<id>:comment`);
+  - salida: `{ items: [{ key, text, cached }] }`.
+- **Caché en Mongo**, colección `translations`, con índice único `{ key, lang }` y un hash del texto original para invalidar si el texto cambia.
+  - Solo se envían al LLM las claves que no están en la caché.
+  - **Todo lo que falte va en una sola solicitud** (por ejemplo, plot + fullplot + las reseñas visibles de la página), con salida JSON estricta por clave y validación de cada clave.
+- **Instrucciones para el modelo** (en un archivo aparte, como en el agente): traducir de forma natural al idioma pedido; **no traducir** los títulos de películas ni los nombres propios (personas, lugares, marcas); conservar el tono de las reseñas.
+- **Idiomas:** `es` (Español), `pt` (Português), `fr` (Français) e `it` (Italiano). El original es inglés.
+- **Si no hay clave o la API falla** (incluso por cupo agotado): responder `503` con un motivo claro. La interfaz nunca se rompe.
+
+## 2. Gateway
+- `POST /api/translate`: valida `lang` y un máximo de ~25 items por solicitud, y hace de proxy a `asistente-ia`. Responde `503` si el servicio no está disponible.
+- Funciona en **cualquier fase** (es solo lectura de texto), pero si el agente está en el paso del LLM, puede devolver `503` por cupo. Está bien: la interfaz muestra el original.
+
+## 3. Frontend
+- **Selector de idioma** en el encabezado: `Original (EN)` (por defecto), Español, Português, Français e Italiano. Se recuerda en `localStorage`.
+- Con un idioma distinto del original, en la **ficha**:
+  - se traducen `fullplot` (o `plot`) y las reseñas de la página visible, **en una sola llamada** al gateway;
+  - mientras carga, se muestra el texto original con un indicador "Traduciendo…";
+  - el texto traducido lleva una etiqueta **"Traducido por IA"** y un botón **"Ver original"** / **"Ver traducción"**;
+  - si falla, se muestra el original con un aviso discreto ("Traducción no disponible en este momento").
+- En el **catálogo** no se traduce nada, para no gastar cupo en las grillas.
+- Los títulos de las películas nunca se traducen.
+
+## 4. Documentación
+- Actualizá `docs/contratos.md`: endpoints, colección `translations` y su índice.
+- Actualizá `CLAUDE.md`: tabla de servicios.
+- En el README, reemplazá el marcador `<!-- ACTUALIZAR si se implementa traducción/chat -->` por la sección de integraciones con LLM en la interfaz: qué se traduce, cómo se protege el cupo (caché, una solicitud por página, nada en el catálogo), el manejo de errores y los idiomas. Actualizá también el diagrama Mermaid y la tabla de servicios.
+
+## 5. Verificación que tenés que hacer y reportarme
+**Presupuesto: como máximo ~10 solicitudes a Gemini en total.** Contalas y reportalas.
+1. Traducir al español la ficha de una película con reseñas: **1 solicitud**. Mostrá un fragmento del original y su traducción, y confirmá que los nombres propios y el título no se tradujeron.
+2. Recargar la misma ficha: **0 solicitudes** (todo sale de la caché).
+3. Cambiar a portugués en esa misma ficha: 1 solicitud.
+4. Pasar a la página 2 de reseñas: solo se traducen las reseñas nuevas.
+5. **Sin clave** (levantá solo `asistente-ia` sin la variable): `503`, y la interfaz muestra el original con el aviso, sin romperse.
+6. Botón "Ver original" / "Ver traducción" funcionando.
+7. `verify-isolation.sh` (agregá: `asistente-ia` no resuelve `frontend`, `frontend` no resuelve `asistente-ia`) y `verify-clean.sh` dan PASS.
+8. Total de solicitudes a Gemini usadas.
+9. Push de la rama, lista de commits y descripción sugerida para el PR hacia `develop`.

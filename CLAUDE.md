@@ -68,7 +68,7 @@ Los docentes clonan el repo y corren `docker compose up --build`. **Nada puede r
   - rebase de ramas ya publicadas;
   - abrir, aprobar o mergear PRs. **Los PRs los hace la usuaria.**
 - **Si la rama tiene conflictos con `develop`:** mergear `develop` en la rama (`git merge develop`, nunca rebase), resolver los conflictos, verificar que todo siga funcionando y hacer push.
-- **Nunca** commitear `.env`, `docker-compose.override.yml` ni `dataset/*.json`. Antes de cada commit, revisar `git diff --cached` buscando claves (`AIza`, `LLM_API_KEY=` con valor). Si aparece una clave, frenar y avisar.
+- **Nunca** commitear `.env` ni `docker-compose.override.yml`. Antes de cada commit, revisar `git diff --cached` buscando claves (`AIza`, `LLM_API_KEY=` con valor). Si aparece una clave, frenar y avisar.
 
 ## Cupo del LLM (Gemini, nivel gratuito)
 - Cada cold start completo consume unas **54 solicitudes** a Gemini, y el cupo diario es limitado y compartido con la evaluación de los docentes.

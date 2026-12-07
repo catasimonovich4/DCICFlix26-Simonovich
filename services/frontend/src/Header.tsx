@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import type { UserSummary } from './api';
 import { formatUser, useCurrentUser } from './current-user';
+import { LANGUAGE_OPTIONS, useLanguage } from './language';
 import { useApi } from './use-api';
 
 const SEARCH_DEBOUNCE_MS = 250;
@@ -114,6 +115,26 @@ function UserPicker() {
   );
 }
 
+/** Language of the synopsis and reviews in the movie page; titles and the catalog stay as they are. */
+function LanguagePicker() {
+  const { lang, setLang } = useLanguage();
+  return (
+    <select
+      className="language-picker"
+      aria-label="Idioma de sinopsis y reseñas"
+      title="Idioma de sinopsis y reseñas (traducción automática)"
+      value={lang ?? ''}
+      onChange={(event) => setLang(LANGUAGE_OPTIONS.find((option) => (option.value ?? '') === event.target.value)?.value ?? null)}
+    >
+      {LANGUAGE_OPTIONS.map((option) => (
+        <option key={option.label} value={option.value ?? ''}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export function Header() {
   return (
     <header className="header">
@@ -121,6 +142,7 @@ export function Header() {
         DCIC-Flix26
       </Link>
       <MovieSearch />
+      <LanguagePicker />
       <UserPicker />
     </header>
   );

@@ -212,3 +212,23 @@ export async function postReview(review: NewReview): Promise<string> {
   if (response.status !== 202) throw await toApiError(response);
   return ((await response.json()) as { id: string }).id;
 }
+
+export type TargetLang = 'es' | 'pt' | 'fr' | 'it';
+
+interface TranslatedText {
+  key: string;
+  text: string;
+  cached: boolean;
+}
+
+/** One call for every visible text; keys the model could not translate are left out. */
+export async function postTranslate(lang: TargetLang, keys: string[], signal?: AbortSignal): Promise<TranslatedText[]> {
+  const response = await fetch('/api/translate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ lang, keys }),
+    signal,
+  });
+  if (!response.ok) throw await toApiError(response);
+  return ((await response.json()) as { items: TranslatedText[] }).items;
+}

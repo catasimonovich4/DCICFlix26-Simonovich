@@ -315,9 +315,15 @@ textarea {
   font: inherit;
 }
 
+select.language-picker {
+  width: auto;
+  margin-left: auto;
+  padding: 0.5rem 0.6rem;
+  border-radius: 999px;
+}
+
 .user-picker {
   position: relative;
-  margin-left: auto;
 }
 
 .user-picker__toggle {
@@ -537,6 +543,40 @@ textarea {
 
 .detail__plot {
   line-height: 1.6;
+}
+
+.detail__plot p {
+  margin: 1rem 0 0;
+}
+
+.translated {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.4rem;
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #a0a0ad;
+  font: inherit;
+  font-size: 0.8rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  color: #e8e8ec;
+}
+
+.translation-notice {
+  display: inline-block;
+  margin-top: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: #a0a0ad;
 }
 
 .detail__facts {

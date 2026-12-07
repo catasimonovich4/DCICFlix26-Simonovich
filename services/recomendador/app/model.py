@@ -18,6 +18,9 @@ from .hybrid import recommend
 logger = logging.getLogger(__name__)
 
 _MODEL_FILE = "model.joblib"
+# Bumped when the stored model or what it serves changes: a model of another format is retrained.
+# 2: tops reranked with MMR, reasons by component, similar capped by saga or director.
+_FORMAT = 2
 
 
 @dataclass(frozen=True)
@@ -39,14 +42,23 @@ class Model:
 def recommend_from_db(model: Model, db: Database, settings: Settings, user_id: str) -> list[dict]:
     """Current top of one user from their reviews in Mongo, with the model's learned factors."""
     ratings = data.load_user_reviews(db, user_id)
-    return recommend(model.content, model.collaborative, settings.hybrid_weights, user_id, ratings)
+    return recommend(
+        model.content, model.collaborative, settings.hybrid_weights, user_id, ratings, mmr_lambda=settings.mmr_lambda
+    )
 
 
 def _user_tops(content: Content, collaborative: Collaborative, settings: Settings, reviews: pd.DataFrame) -> dict:
     by_user = dict(tuple(reviews.groupby("user_id")))
     empty = reviews.iloc[0:0]
     return {
-        user_id: recommend(content, collaborative, settings.hybrid_weights, user_id, by_user.get(user_id, empty))
+        user_id: recommend(
+            content,
+            collaborative,
+            settings.hybrid_weights,
+            user_id,
+            by_user.get(user_id, empty),
+            mmr_lambda=settings.mmr_lambda,
+        )
         for user_id in data.USER_IDS
     }
 
@@ -68,7 +80,7 @@ def train(db: Database, settings: Settings, cleaning_finished_at: datetime) -> M
     t = lap("load", t)
     content = build_content(movies)
     t = lap("tfidf", t)
-    similar = compute_similar(content, settings.similar_weights)
+    similar = compute_similar(content, settings.similar_weights, settings.similar_max_per_group)
     t = lap("similar", t)
     collaborative = from_svd(train_svd(reviews, settings.svd), content.index)
     t = lap("svd", t)
@@ -108,6 +120,7 @@ def _save(model_dir: Path, model: Model) -> None:
     joblib.dump(
         {
             "meta": {
+                "format": _FORMAT,
                 "modelVersion": model.version,
                 "trainedAt": model.trained_at,
                 "dataWatermark": model.data_watermark,
@@ -118,6 +131,9 @@ def _save(model_dir: Path, model: Model) -> None:
             "tfidf": model.content.tfidf,
             "movieIds": model.content.movie_ids,
             "wrNorm": model.content.wr_norm,
+            "directors": model.content.directors,
+            "cast": model.content.cast,
+            "sagas": model.content.sagas,
             "similar": model.similar,
             "userTops": model.user_tops,
             "svd": model.collaborative.svd,
@@ -128,15 +144,17 @@ def _save(model_dir: Path, model: Model) -> None:
 
 
 def load(model_dir: Path, cleaning_finished_at: datetime) -> Model | None:
-    """Returns the stored model only if it was trained on the current cleaning run."""
+    """Returns the stored model only if it has the current format and was trained on the current cleaning run."""
     path = model_dir / _MODEL_FILE
     if not path.exists():
         return None
     raw = joblib.load(path)
     meta = raw["meta"]
-    if meta["cleaningFinishedAt"] != cleaning_finished_at:
+    if meta.get("format") != _FORMAT or meta["cleaningFinishedAt"] != cleaning_finished_at:
         return None
-    content = make_content(raw["vectorizer"], raw["tfidf"], raw["movieIds"], raw["wrNorm"])
+    content = make_content(
+        raw["vectorizer"], raw["tfidf"], raw["movieIds"], raw["wrNorm"], raw["directors"], raw["cast"], raw["sagas"]
+    )
     return Model(
         version=meta["modelVersion"],
         trained_at=meta["trainedAt"],

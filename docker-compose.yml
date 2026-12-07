@@ -156,10 +156,14 @@ services:
       # Similar movies: w_sim·cosine + w_q·WR_norm.
       SIMILAR_W_SIM: ${SIMILAR_W_SIM:-0.85}
       SIMILAR_W_QUALITY: ${SIMILAR_W_QUALITY:-0.15}
+      # At most this many similar movies of one saga or one director.
+      SIMILAR_MAX_PER_GROUP: ${SIMILAR_MAX_PER_GROUP:-3}
       # "Recomendadas para vos": α·svd + β·content + γ·quality.
       HYBRID_ALPHA: ${HYBRID_ALPHA:-0.5}
       HYBRID_BETA: ${HYBRID_BETA:-0.35}
       HYBRID_GAMMA: ${HYBRID_GAMMA:-0.15}
+      # MMR rerank of each top: λ·relevance − (1−λ)·similarity to what is already in it (1 = no rerank).
+      MMR_LAMBDA: ${MMR_LAMBDA:-0.7}
       SVD_N_FACTORS: ${SVD_N_FACTORS:-50}
       SVD_N_EPOCHS: ${SVD_N_EPOCHS:-20}
       SVD_REG_ALL: ${SVD_REG_ALL:-0.05}

@@ -40,7 +40,9 @@ class Settings:
     refresh_interval_s: float
     retrain_every_n_reviews: int
     similar_weights: SimilarWeights
+    similar_max_per_group: int
     hybrid_weights: HybridWeights
+    mmr_lambda: float
     svd: SvdParams
     log_level: str
 
@@ -58,11 +60,13 @@ def load_settings() -> Settings:
             similarity=float(_require_env("SIMILAR_W_SIM")),
             quality=float(_require_env("SIMILAR_W_QUALITY")),
         ),
+        similar_max_per_group=int(_require_env("SIMILAR_MAX_PER_GROUP")),
         hybrid_weights=HybridWeights(
             svd=float(_require_env("HYBRID_ALPHA")),
             content=float(_require_env("HYBRID_BETA")),
             quality=float(_require_env("HYBRID_GAMMA")),
         ),
+        mmr_lambda=float(_require_env("MMR_LAMBDA")),
         svd=SvdParams(
             n_factors=int(_require_env("SVD_N_FACTORS")),
             n_epochs=int(_require_env("SVD_N_EPOCHS")),

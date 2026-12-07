@@ -13,6 +13,21 @@ const REFRESH_AFTER_SEND_MS = 3_000;
 const MAX_COMMENT = 2000;
 const dateFormat = new Intl.DateTimeFormat('es-AR', { dateStyle: 'medium' });
 
+/** Each name opens the catalog searching for that person. */
+function People({ names }: { names?: string[] }) {
+  if (!names?.length) return <>—</>;
+  return (
+    <>
+      {names.map((name, index) => (
+        <span key={name}>
+          {index > 0 && ', '}
+          <Link to={`/?search=${encodeURIComponent(name)}`}>{name}</Link>
+        </span>
+      ))}
+    </>
+  );
+}
+
 function list(values?: string[]): string {
   return values?.length ? values.join(', ') : '—';
 }
@@ -46,9 +61,13 @@ function Details({ movie }: { movie: MovieDetail }) {
         <p className="detail__plot">{movie.fullplot ?? movie.plot ?? 'Sin sinopsis.'}</p>
         <dl className="detail__facts">
           <dt>Dirección</dt>
-          <dd>{list(movie.directors)}</dd>
+          <dd>
+            <People names={movie.directors} />
+          </dd>
           <dt>Reparto</dt>
-          <dd>{list(movie.cast)}</dd>
+          <dd>
+            <People names={movie.cast} />
+          </dd>
           <dt>Países</dt>
           <dd>{list(movie.countries)}</dd>
         </dl>

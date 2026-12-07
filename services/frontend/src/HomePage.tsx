@@ -1,11 +1,17 @@
 import { useSearchParams } from 'react-router';
-import type { MovieSummary, Page, RecommendedMovie } from './api';
+import type { MatchReason, MovieSummary, Page, RecommendedMovie } from './api';
 import { MovieCard, MovieRow, Pagination } from './components';
 import { useCurrentUser } from './current-user';
 import { useSystemStatus } from './system-status';
 import { useApi } from './use-api';
 
 const PAGE_SIZE = 24;
+const MATCH_LABELS: Record<MatchReason['field'], string> = {
+  director: 'Director',
+  cast: 'Reparto',
+  genre: 'Género',
+  year: 'Año',
+};
 export const NOT_READY_HINT = 'Disponible cuando el catálogo y las recomendaciones estén listos.';
 
 function Recommendations() {
@@ -89,6 +95,13 @@ function Catalog() {
           <MovieCard
             key={movie._id}
             movie={{ id: movie._id, title: movie.title, poster: movie.poster, year: movie.year, rating: movie.imdb?.rating }}
+            footer={
+              movie.match && (
+                <span className="card__reason">
+                  {MATCH_LABELS[movie.match.field]}: <em>{movie.match.value}</em>
+                </span>
+              )
+            }
           />
         ))}
       </div>

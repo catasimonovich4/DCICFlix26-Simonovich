@@ -35,8 +35,8 @@ function MovieSearch() {
     <form className="header__search" role="search" onSubmit={submit}>
       <input
         type="search"
-        placeholder="Buscar películas…"
-        aria-label="Buscar películas por título"
+        placeholder="Título, director, actor, género o año…"
+        aria-label="Buscar películas por título, director, actor, género o año"
         value={text}
         onChange={(event) => setText(event.target.value)}
       />

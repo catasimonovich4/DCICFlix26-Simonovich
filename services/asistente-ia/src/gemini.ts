@@ -1,8 +1,11 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ApiError, GoogleGenAI } from '@google/genai';
+import { ApiError, FinishReason, GoogleGenAI } from '@google/genai';
 import { logger } from './logger.js';
 
 const REQUEST_TIMEOUT_MS = 30_000;
+// A long synopsis goes alone and a batch holds short texts only (see translate.ts): a few thousand
+// tokens at most. The explicit cap keeps a long answer from being cut by a lower default.
+const MAX_OUTPUT_TOKENS = 16_384;
 const MAX_ATTEMPTS = 3;
 const INITIAL_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 4_000;
@@ -32,6 +35,12 @@ function backoffMs(attempt: number): number {
   return Math.min(INITIAL_BACKOFF_MS * 2 ** (attempt - 1), MAX_BACKOFF_MS);
 }
 
+/** Raw JSON text of a response; `truncated` when the model hit the output token cap. */
+export interface JsonResponse {
+  text: string;
+  truncated: boolean;
+}
+
 /**
  * Gemini client for the free tier, shared by every request of the service: one call at a time
  * (later ones queue), starts at least `minIntervalMs` apart, honouring the retryDelay of 429s.
@@ -52,14 +61,20 @@ export class GeminiClient {
   }
 
   /** Returns the raw JSON text of the response, constrained by `schema`. */
-  generateJson(systemInstruction: string, input: string, schema: unknown): Promise<string> {
+  generateJson(systemInstruction: string, input: string, schema: unknown, temperature = 0): Promise<JsonResponse> {
     const deadline = Date.now() + DEADLINE_MS;
-    const run = this.queue.then(() => this.attempt(systemInstruction, input, schema, deadline));
+    const run = this.queue.then(() => this.attempt(systemInstruction, input, schema, temperature, deadline));
     this.queue = run.catch(() => undefined);
     return run;
   }
 
-  private async attempt(systemInstruction: string, input: string, schema: unknown, deadline: number): Promise<string> {
+  private async attempt(
+    systemInstruction: string,
+    input: string,
+    schema: unknown,
+    temperature: number,
+    deadline: number,
+  ): Promise<JsonResponse> {
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       const wait = Math.max(0, this.nextRequestAt - Date.now());
       if (Date.now() + wait + REQUEST_TIMEOUT_MS > deadline) break;
@@ -74,11 +89,13 @@ export class GeminiClient {
             systemInstruction,
             responseMimeType: 'application/json',
             responseJsonSchema: schema,
-            temperature: 0,
+            temperature,
+            maxOutputTokens: MAX_OUTPUT_TOKENS,
           },
         });
-        logger.info({ requests: this.requests }, 'LLM request completed');
-        return response.text ?? '';
+        const finishReason = response.candidates?.[0]?.finishReason;
+        logger.info({ requests: this.requests, finishReason }, 'LLM request completed');
+        return { text: response.text ?? '', truncated: finishReason === FinishReason.MAX_TOKENS };
       } catch (err) {
         let delay = backoffMs(attempt);
         if (err instanceof ApiError) {

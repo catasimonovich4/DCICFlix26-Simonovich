@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { postTranslate, type TargetLang } from './api';
+import { ApiError, postTranslate, type TargetLang } from './api';
 
 const STORAGE_KEY = 'dcic-flix.lang';
 
@@ -62,6 +62,18 @@ export type TranslationStatus = 'off' | 'loading' | 'ready' | 'error';
 export interface Translations {
   status: TranslationStatus;
   texts: ReadonlyMap<string, string>;
+  /** Why the translation failed, as the gateway reports it (`no_api_key`, `quota_exhausted`…). */
+  reason?: string | null;
+}
+
+const FAILURE_MESSAGES: Record<string, string> = {
+  no_api_key: 'Traducción no disponible: falta configurar la clave del LLM',
+  quota_exhausted: 'Se alcanzó el límite diario de traducciones, probá más tarde',
+  rate_limited: 'Demasiadas traducciones seguidas, probá de nuevo en un minuto',
+};
+
+export function translationFailureMessage(reason: string | null | undefined): string {
+  return (reason && FAILURE_MESSAGES[reason]) ?? 'Traducción no disponible en este momento';
 }
 
 const NO_TEXTS: ReadonlyMap<string, string> = new Map();
@@ -86,8 +98,9 @@ export function useTranslations(keys: string[] | null): Translations {
     setState({ status: 'loading', texts: NO_TEXTS });
     postTranslate(target, list.split(','), controller.signal)
       .then((items) => setState({ status: 'ready', texts: new Map(items.map(({ key, text }) => [key, text])) }))
-      .catch(() => {
-        if (!controller.signal.aborted) setState({ status: 'error', texts: NO_TEXTS });
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted)
+          setState({ status: 'error', texts: NO_TEXTS, reason: err instanceof ApiError ? err.reason : null });
       });
     return () => controller.abort();
   }, [signature]);

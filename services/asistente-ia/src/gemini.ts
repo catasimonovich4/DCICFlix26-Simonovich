@@ -17,8 +17,11 @@ const DEADLINE_MS = 50_000;
 /** The free tier's daily request quota is used up; it resets at midnight Pacific time. */
 export class QuotaExhaustedError extends Error {}
 
-/** The API failed or did not answer in time (bad key or model, outage, per-minute limit). */
+/** The API failed or did not answer in time (bad key or model, outage). */
 export class LlmUnavailableError extends Error {}
+
+/** The per-minute limit kept rejecting the request until the time budget ran out. */
+export class RateLimitedError extends LlmUnavailableError {}
 
 // 429 bodies carry google.rpc.QuotaFailure (quotaId such as
 // "GenerateRequestsPerDayPerProjectPerModel-FreeTier") and google.rpc.RetryInfo ("retryDelay": "31s").
@@ -75,6 +78,7 @@ export class GeminiClient {
     temperature: number,
     deadline: number,
   ): Promise<JsonResponse> {
+    let rateLimited = false;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       const wait = Math.max(0, this.nextRequestAt - Date.now());
       if (Date.now() + wait + REQUEST_TIMEOUT_MS > deadline) break;
@@ -98,6 +102,7 @@ export class GeminiClient {
         return { text: response.text ?? '', truncated: finishReason === FinishReason.MAX_TOKENS };
       } catch (err) {
         let delay = backoffMs(attempt);
+        rateLimited = err instanceof ApiError && err.status === 429;
         if (err instanceof ApiError) {
           if (err.status === 429) {
             if (isDailyQuota(err.message)) throw new QuotaExhaustedError(err.message);
@@ -111,6 +116,7 @@ export class GeminiClient {
         this.nextRequestAt = Math.max(this.nextRequestAt, Date.now() + delay);
       }
     }
+    if (rateLimited) throw new RateLimitedError('LLM per-minute limit reached within the request budget');
     throw new LlmUnavailableError('LLM did not answer within the request budget');
   }
 }

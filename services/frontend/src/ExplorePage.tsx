@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { MatchReason, MovieDetail, MovieSummary, Page, Reason, RecommendedMovie } from './api';
 import { CardSkeletons, ImdbRating, MovieCard, MovieRow, Pagination, Poster, type CardMovie } from './components';
@@ -15,6 +15,7 @@ const HERO_SIZE = 7;
 const TOP_POOL_URL = '/api/movies?pageSize=50';
 const GENRE_ROWS = ['Action', 'Comedy', 'Drama'];
 const PLOT_MAX = 240;
+const SWIPE_MIN_PX = 40;
 const MATCH_LABELS: Record<MatchReason['field'], string> = {
   director: 'Director',
   cast: 'Reparto',
@@ -52,25 +53,37 @@ interface HeroItem extends CardMovie {
   reason?: Reason;
 }
 
-/** Featured movie on the left, a carousel of the rest on the right (01 — 07). */
+const mod = (value: number, size: number) => ((value % size) + size) % size;
+
+/**
+ * Featured movie on the left, a circular carousel on the right (01 — 07) whose active card is
+ * always the first one. `position` is a virtual index that grows or shrinks without bound: card
+ * `i` sits in slot `i - position` (CSS turns the slot into an offset, so a resize needs no JS) and
+ * keeps its key, so moving slides every card. A full lap of copies waits hidden to the left
+ * (negative slots), so a jump of several cards also slides out instead of vanishing.
+ */
 function Hero({ items, eyebrow }: { items: HeroItem[] | null; eyebrow: string }) {
-  const [active, setActive] = useState(0);
-  const track = useRef<HTMLDivElement>(null);
-  const current = items?.[Math.min(active, items.length - 1)];
+  const [position, setPosition] = useState(0);
+  const swipeStart = useRef<number | null>(null);
+  const size = items?.length ?? 0;
+  const active = size ? mod(position, size) : 0;
+  const current = items?.[active];
   const { data: detail } = useApi<MovieDetail>(current ? `/api/movies/${current.id}` : null);
   const plot = detail?._id === current?.id ? detail?.plot ?? detail?.fullplot : undefined;
 
   // A new list (another user, the system became ready) starts from the first movie.
   const signature = items?.map((item) => item.id).join(',');
-  useEffect(() => setActive(0), [signature]);
+  useEffect(() => setPosition(0), [signature]);
 
-  const select = (index: number) => {
-    if (!items) return;
-    const next = (index + items.length) % items.length;
-    setActive(next);
-    const card = track.current?.children[next] as HTMLElement | undefined;
-    card?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-  };
+  // Roving focus: only the active card is tabbable, so focus follows it when it changes.
+  const track = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (track.current?.contains(document.activeElement)) {
+      track.current.querySelector<HTMLElement>('.hero-card--active')?.focus({ preventScroll: true });
+    }
+  }, [position]);
+
+  const step = (direction: 1 | -1) => setPosition((value) => value + direction);
 
   if (!items || !current) {
     return (
@@ -110,7 +123,7 @@ function Hero({ items, eyebrow }: { items: HeroItem[] | null; eyebrow: string })
               </span>
             )}
           </p>
-          <p className="hero__plot">{plot ? shorten(plot) : detail ? 'Sin sinopsis.' : ' '}</p>
+          <p className="hero__plot justified" lang="en">{plot ? shorten(plot) : detail ? 'Sin sinopsis.' : ' '}</p>
           <div className="hero__actions">
             <Link to={`/movies/${current.id}`} className="button button--large">
               ▶ Ver ficha
@@ -120,30 +133,60 @@ function Hero({ items, eyebrow }: { items: HeroItem[] | null; eyebrow: string })
             </Link>
           </div>
         </div>
-        <div className="hero__carousel">
-          <div className="hero__track" ref={track}>
-            {items.map((item, index) => (
-              <button
-                key={item.id}
-                type="button"
-                className={index === active ? 'hero-card hero-card--active' : 'hero-card'}
-                aria-pressed={index === active}
-                aria-label={`${item.title}${typeof item.rating === 'number' ? `, IMDb ${item.rating.toFixed(1)}` : ''}`}
-                onClick={() => select(index)}
-              >
-                <Poster src={item.poster} title={item.title} width={300} alt="" />
-                <span className="hero-card__info" aria-hidden="true">
-                  <span className="hero-card__title">{item.title}</span>
-                  {typeof item.rating === 'number' && <span className="hero-card__rating">★ {item.rating.toFixed(1)}</span>}
-                </span>
-              </button>
-            ))}
+        <div
+          className="hero__carousel"
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+              event.preventDefault();
+              step(event.key === 'ArrowRight' ? 1 : -1);
+            }
+          }}
+        >
+          <div
+            className="hero__track"
+            ref={track}
+            onTouchStart={(event) => {
+              swipeStart.current = event.touches[0]?.clientX ?? null;
+            }}
+            onTouchEnd={(event) => {
+              const end = event.changedTouches[0]?.clientX;
+              if (swipeStart.current !== null && end !== undefined && Math.abs(end - swipeStart.current) > SWIPE_MIN_PX) {
+                step(end < swipeStart.current ? 1 : -1);
+              }
+              swipeStart.current = null;
+            }}
+          >
+            {Array.from({ length: 2 * size }, (_, offset) => {
+              const index = position - size + offset;
+              const slot = offset - size;
+              const item = items[mod(index, size)]!;
+              const hidden = slot < 0;
+              return (
+                <button
+                  key={index}
+                  type="button"
+                  className={slot === 0 ? 'hero-card hero-card--active' : 'hero-card'}
+                  style={{ '--slot': slot } as CSSProperties}
+                  aria-pressed={slot === 0}
+                  aria-hidden={hidden || undefined}
+                  tabIndex={slot === 0 ? 0 : -1}
+                  aria-label={`${item.title}${typeof item.rating === 'number' ? `, IMDb ${item.rating.toFixed(1)}` : ''}`}
+                  onClick={() => setPosition(index)}
+                >
+                  <Poster src={item.poster} title={item.title} width={300} alt="" />
+                  <span className="hero-card__info" aria-hidden="true">
+                    <span className="hero-card__title">{item.title}</span>
+                    {typeof item.rating === 'number' && <span className="hero-card__rating">★ {item.rating.toFixed(1)}</span>}
+                  </span>
+                </button>
+              );
+            })}
           </div>
           <div className="hero__controls">
-            <button type="button" className="icon-button" aria-label="Película anterior" onClick={() => select(active - 1)}>
+            <button type="button" className="icon-button" aria-label="Película anterior" onClick={() => step(-1)}>
               ‹
             </button>
-            <button type="button" className="icon-button" aria-label="Película siguiente" onClick={() => select(active + 1)}>
+            <button type="button" className="icon-button" aria-label="Película siguiente" onClick={() => step(1)}>
               ›
             </button>
             <span className="hero__counter" aria-label={`Película ${active + 1} de ${items.length}`}>

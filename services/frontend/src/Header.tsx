@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, NavLink, useLocation, useNavigate, useSearchParams } from 'react-router';
 import type { UserSummary } from './api';
 import { Avatar } from './components';
@@ -52,24 +53,88 @@ function MovieSearch({ onSearch }: { onSearch?: () => void }) {
   );
 }
 
-/** Pill with the chosen user's initials; the panel searches the users by id or name. */
-export function UserPicker({ align = 'right' }: { align?: 'right' | 'center' }) {
+const PANEL_WIDTH = 340;
+const PANEL_GAP = 10;
+const VIEWPORT_MARGIN = 12;
+// With less room than this on the preferred side, the panel opens on the other one if it has more.
+const PANEL_MIN_ROOM = 280;
+
+type Side = 'below' | 'above';
+
+/**
+ * Where the panel goes: fixed to the viewport, aligned with the pill and kept inside the screen;
+ * on the preferred side of the pill unless the other has clearly more room. Its height adapts to it.
+ */
+function panelPosition(anchor: DOMRect, align: 'right' | 'center', prefer: Side): CSSProperties {
+  const width = Math.min(PANEL_WIDTH, window.innerWidth - 2 * VIEWPORT_MARGIN);
+  const preferred = align === 'right' ? anchor.right - width : anchor.left + anchor.width / 2 - width / 2;
+  const left = Math.min(Math.max(preferred, VIEWPORT_MARGIN), window.innerWidth - width - VIEWPORT_MARGIN);
+  const room: Record<Side, number> = {
+    below: window.innerHeight - anchor.bottom - PANEL_GAP - VIEWPORT_MARGIN,
+    above: anchor.top - PANEL_GAP - VIEWPORT_MARGIN,
+  };
+  const other: Side = prefer === 'below' ? 'above' : 'below';
+  const side = room[prefer] >= PANEL_MIN_ROOM || room[prefer] >= room[other] ? prefer : other;
+  return side === 'below'
+    ? { left, width, top: anchor.bottom + PANEL_GAP, maxHeight: room.below }
+    : { left, width, bottom: window.innerHeight - anchor.top + PANEL_GAP, maxHeight: room.above };
+}
+
+/**
+ * Pill with the chosen user's initials; the panel searches the users by id or name. The panel is
+ * rendered in a portal so no ancestor (stacking contexts, overflow: hidden) can cover or clip it.
+ */
+export function UserPicker({ align = 'right', prefer = 'below' }: { align?: 'right' | 'center'; prefer?: Side }) {
   const { user, setUser } = useCurrentUser();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
+  const [position, setPosition] = useState<CSSProperties>({});
   const query = useDebounced(text.trim());
   const { data: users, loading } = useApi<UserSummary[]>(
     open ? `/api/users${query ? `?search=${encodeURIComponent(query)}` : ''}` : null,
   );
-  const container = useRef<HTMLDivElement>(null);
+  const pill = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+
+  const place = useCallback(() => {
+    if (pill.current) setPosition(panelPosition(pill.current.getBoundingClientRect(), align, prefer));
+  }, [align, prefer]);
+
+  const toggle = () => {
+    if (!open) place();
+    setOpen(!open);
+  };
 
   useEffect(() => {
     if (!open) return;
-    const close = (event: MouseEvent) => {
-      if (!container.current?.contains(event.target as Node)) setOpen(false);
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, { capture: true });
     };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
+  }, [open, place]);
+
+  useEffect(() => {
+    if (!open) return;
+    // Unlike autoFocus, this cannot scroll the page to reach the input.
+    input.current?.focus({ preventScroll: true });
+    const closeOutside = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (!pill.current?.contains(target) && !panel.current?.contains(target)) setOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setOpen(false);
+      pill.current?.focus({ preventScroll: true });
+    };
+    document.addEventListener('mousedown', closeOutside);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('mousedown', closeOutside);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
   }, [open]);
 
   const choose = (next: UserSummary | null) => {
@@ -79,14 +144,15 @@ export function UserPicker({ align = 'right' }: { align?: 'right' | 'center' }) 
   };
 
   return (
-    <div className={`user-picker user-picker--${align}`} ref={container}>
+    <div className="user-picker">
       <button
+        ref={pill}
         type="button"
         className={user ? 'user-pill user-pill--set' : 'user-pill'}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-label={user ? `Usuario: ${formatUser(user)}. Cambiar usuario` : 'Elegí un usuario'}
-        onClick={() => setOpen((value) => !value)}
+        onClick={toggle}
       >
         {user ? <Avatar name={user.user_name ?? user.user_id} size="sm" /> : <span className="user-pill__empty" aria-hidden="true">👤</span>}
         <span className="user-pill__label">{user ? user.user_name ?? user.user_id : 'Elegí un usuario'}</span>
@@ -94,16 +160,16 @@ export function UserPicker({ align = 'right' }: { align?: 'right' | 'center' }) 
           ▾
         </span>
       </button>
-      {open && (
-        <div className="user-picker__panel">
+      {open &&
+        createPortal(
+        <div className="user-picker__panel" ref={panel} style={position}>
           <input
+            ref={input}
             type="search"
-            autoFocus
             placeholder="Buscar por id o nombre…"
             aria-label="Buscar usuario por id o nombre"
             value={text}
             onChange={(event) => setText(event.target.value)}
-            onKeyDown={(event) => event.key === 'Escape' && setOpen(false)}
           />
           <ul role="listbox" aria-label="Usuarios">
             {loading && !users && <li className="hint">Buscando…</li>}
@@ -127,8 +193,9 @@ export function UserPicker({ align = 'right' }: { align?: 'right' | 'center' }) 
               Quitar usuario
             </button>
           )}
-        </div>
-      )}
+        </div>,
+          document.body,
+        )}
     </div>
   );
 }

@@ -104,24 +104,33 @@
   min-width: 0;
 }
 
+/* Every card shares one grid cell and is moved to its slot: slot 0 (the active one) is always first. */
 .hero__track {
+  --card-w: clamp(140px, 13vw, 190px);
+  --card-gap: 16px;
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: clamp(140px, 13vw, 190px);
-  gap: 16px;
-  padding: 16px 4px 16px;
-  overflow-x: auto;
-  scroll-snap-type: x mandatory;
-  scrollbar-width: none;
+  grid-template-columns: var(--card-w);
+  /* Room below for the active card's shadow, given back with the negative margin. */
+  padding: 16px 4px 56px;
+  margin-bottom: -40px;
+  /* clip, not hidden: no scroll container, so focusing or clicking a card cannot shift the row. */
+  overflow: clip;
+  touch-action: pan-y;
   mask-image: linear-gradient(90deg, #000 85%, transparent);
 }
 
-.hero__track::-webkit-scrollbar {
-  display: none;
+/* The loading skeletons flow in a row instead. */
+.hero--loading .hero__track {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: var(--card-w);
+  gap: var(--card-gap);
 }
 
 .hero-card {
   position: relative;
+  grid-area: 1 / 1;
+  translate: calc(var(--slot) * (var(--card-w) + var(--card-gap))) 0;
   padding: 0;
   overflow: hidden;
   border: 2px solid transparent;
@@ -130,9 +139,9 @@
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  scroll-snap-align: start;
   opacity: 0.6;
   transition:
+    translate 0.45s var(--ease),
     transform 0.3s var(--ease),
     opacity 0.3s var(--ease),
     border-color 0.3s var(--ease);
@@ -261,7 +270,8 @@
   }
 
   .hero__track {
-    grid-auto-columns: 120px;
+    --card-w: 120px;
+    --card-gap: 12px;
     mask-image: none;
   }
 

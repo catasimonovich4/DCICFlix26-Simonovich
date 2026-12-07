@@ -53,10 +53,9 @@ export function WelcomePage() {
       <main className="welcome__content">
         <h1 className="visually-hidden">DCIC-Flix26</h1>
         <Logo variant="full" className="welcome__logo" />
-        <p className="welcome__tagline brand-heading">Tu próxima película, curada por datos e IA</p>
+        <p className="welcome__tagline brand-heading">Tu próxima película te está esperando</p>
         <p className="welcome__lead">
-          Explorá miles de películas con un catálogo saneado por un agente inteligente, recomendaciones personalizadas que te
-          explican el porqué y reseñas que podés leer en tu idioma.
+          Explorá casi 20.000 títulos, descubrí recomendaciones pensadas para vos y compartí tu opinión con la comunidad.
         </p>
         <dl className="welcome__stats" aria-label="El catálogo en números">
           <Stat value={status?.counts.movies} label="películas" />
@@ -67,7 +66,8 @@ export function WelcomePage() {
           <Link to="/explorar" className="button button--large">
             Explorar catálogo →
           </Link>
-          <UserPicker align="center" />
+          {/* Upwards, so the panel never lands on the status chip right below. */}
+          <UserPicker align="center" prefer="above" />
         </div>
         <p className={`status-chip status-chip--${error ? 'error' : (phase ?? 'iniciando')}`} role="status">
           <span className="status-chip__dot" aria-hidden="true" />

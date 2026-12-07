@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { ObjectId, type Db } from 'mongodb';
-import { LlmUnavailableError, QuotaExhaustedError, type GeminiClient } from './gemini.js';
+import { LlmUnavailableError, QuotaExhaustedError, RateLimitedError, type GeminiClient } from './gemini.js';
 import { logger } from './logger.js';
 import { detectLanguage, rejectionReason } from './quality.js';
 
@@ -33,7 +33,7 @@ interface TranslationDoc {
   translatedAt: Date;
 }
 
-export type UnavailableReason = 'no_api_key' | 'quota_exhausted' | 'llm_unavailable' | 'mongo_unavailable';
+export type UnavailableReason = 'no_api_key' | 'quota_exhausted' | 'rate_limited' | 'llm_unavailable' | 'mongo_unavailable';
 
 export class TranslationUnavailableError extends Error {
   constructor(
@@ -115,6 +115,10 @@ async function requestTranslations(
     if (err instanceof QuotaExhaustedError) {
       logger.warn({ err }, 'LLM daily quota exhausted');
       return new TranslationUnavailableError('quota_exhausted', 'Se agotó el cupo diario del modelo de lenguaje.');
+    }
+    if (err instanceof RateLimitedError) {
+      logger.warn({ err }, 'LLM per-minute limit reached');
+      return new TranslationUnavailableError('rate_limited', 'Se alcanzó el límite por minuto del modelo de lenguaje.');
     }
     if (err instanceof LlmUnavailableError) {
       logger.warn({ err }, 'LLM unavailable');

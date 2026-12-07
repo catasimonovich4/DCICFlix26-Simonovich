@@ -1,13 +1,32 @@
 name: dcic-flix26
 
 services:
+  # mongo-init.sh decompresses and deletes files inside its own folder as the mongodb user
+  # (uid 999). A Linux clone of ./dataset belongs to the host user with mode 755, so mongo gets a
+  # writable copy in a volume instead of the bind mount. The copy is redone on every start; mongo
+  # only reads it when mongo_data is empty.
+  dataset-prep:
+    image: busybox:1.37.0
+    command:
+      - sh
+      - -c
+      - find /initdb -mindepth 1 -delete && cp -R /dataset/. /initdb/ && chown -R 999:999 /initdb
+    volumes:
+      - ./dataset:/dataset:ro
+      - mongo_initdb:/initdb
+    network_mode: none
+    restart: "no"
+
   mongo:
     image: mongo:8.0.38
     volumes:
       - mongo_data:/data/db
-      - ./dataset:/docker-entrypoint-initdb.d
+      - mongo_initdb:/docker-entrypoint-initdb.d
     networks:
       - red_datos
+    depends_on:
+      dataset-prep:
+        condition: service_completed_successfully
     healthcheck:
       # Healthy only when the dataset is fully loaded (the compound index is the last thing
       # mongo-init.sh creates) and the final mongod is running: the image's temporary init
@@ -214,5 +233,6 @@ networks:
 
 volumes:
   mongo_data:
+  mongo_initdb:
   rabbitmq_data:
   recomendador_data:

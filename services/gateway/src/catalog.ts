@@ -59,6 +59,24 @@ function cachedWhenReady<T>(load: (db: Db) => Promise<T>) {
   };
 }
 
+/**
+ * One aggregation over the reviews of identified users, shared by /api/users (filtered in memory
+ * per request) and the user count of /api/status.
+ */
+export const loadUsers = cachedWhenReady(async (database) => {
+  const rows = await database
+    .collection<ReviewDoc>('reviews')
+    .aggregate<{ _id: string; user_name: string | null; reviews: number }>([
+      { $match: { user_id: { $type: 'string' } } },
+      { $group: { _id: '$user_id', user_name: { $max: '$user_name' }, reviews: { $sum: 1 } } },
+      { $sort: { _id: 1 } },
+    ])
+    .toArray();
+  return rows
+    .filter((row) => isUserInUniverse(row._id))
+    .map((row): UserSummary => ({ user_id: row._id, user_name: row.user_name, reviews: row.reviews }));
+});
+
 export const catalogRoutes: FastifyPluginAsync<{ getDb: () => Db | null; movieSearch: MovieSearch }> = async (
   app,
   { getDb, movieSearch },
@@ -75,21 +93,6 @@ export const catalogRoutes: FastifyPluginAsync<{ getDb: () => Db | null; movieSe
       .filter((genre): genre is string => typeof genre === 'string' && genre !== '')
       .sort((a, b) => a.localeCompare(b)),
   );
-
-  // One aggregation over the reviews of identified users; filtered in memory per request.
-  const users = cachedWhenReady(async (database) => {
-    const rows = await database
-      .collection<ReviewDoc>('reviews')
-      .aggregate<{ _id: string; user_name: string | null; reviews: number }>([
-        { $match: { user_id: { $type: 'string' } } },
-        { $group: { _id: '$user_id', user_name: { $max: '$user_name' }, reviews: { $sum: 1 } } },
-        { $sort: { _id: 1 } },
-      ])
-      .toArray();
-    return rows
-      .filter((row) => isUserInUniverse(row._id))
-      .map((row): UserSummary => ({ user_id: row._id, user_name: row.user_name, reviews: row.reviews }));
-  });
 
   app.get<{ Querystring: { search?: string; genre?: string; page: number; pageSize: number } }>(
     '/api/movies',
@@ -186,7 +189,7 @@ export const catalogRoutes: FastifyPluginAsync<{ getDb: () => Db | null; movieSe
       },
     },
     async (request) => {
-      const all = await users(db());
+      const all = await loadUsers(db());
       const text = request.query.search?.trim().toLowerCase();
       const matches = text
         ? all.filter((u) => u.user_id.includes(text) || (u.user_name ?? '').toLowerCase().includes(text))

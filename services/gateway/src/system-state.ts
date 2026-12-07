@@ -11,6 +11,7 @@ export interface CleaningState {
     rules?: 'pendiente' | 'en_progreso' | 'terminado';
     llm?: 'pendiente' | 'en_progreso' | 'terminado' | 'omitido' | 'fallido';
   };
+  progress?: { step: string; current: number | null; total: number | null };
 }
 
 export interface RecommenderState {

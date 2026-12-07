@@ -1,0 +1,2 @@
+# Only installed in the Dockerfile test stage (scripts/test-all.sh), never in the final image.
+pytest==9.2.0

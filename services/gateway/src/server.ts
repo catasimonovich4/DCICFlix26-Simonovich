@@ -2,10 +2,12 @@ import Fastify from 'fastify';
 import type { Db } from 'mongodb';
 import { auditRoutes } from './audit.js';
 import { catalogRoutes, loadUsers } from './catalog.js';
+import { chatRoutes } from './chat.js';
 import { config } from './config.js';
 import { logger } from './logger.js';
 import { isMongoUp } from './mongo.js';
 import type { NewReviewPayload } from './rabbitmq.js';
+import { RateLimiter } from './rate-limit.js';
 import { recommendationRoutes } from './recommendations.js';
 import { reviewRoutes } from './reviews.js';
 import type { MovieSearch } from './search.js';
@@ -51,6 +53,11 @@ export function buildServer(deps: ServerDeps) {
   void app.register(auditRoutes, { getDb: deps.getDb });
   void app.register(recommendationRoutes, { getDb: deps.getDb, recommenderUrl: config.recommenderUrl });
   void app.register(translateRoutes, { getDb: deps.getDb, assistantUrl: config.assistantUrl });
+  void app.register(chatRoutes, {
+    getDb: deps.getDb,
+    assistantUrl: config.assistantUrl,
+    limiter: new RateLimiter(config.chatMaxPerMinute, 60_000),
+  });
 
   return app;
 }

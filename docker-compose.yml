@@ -81,6 +81,8 @@ services:
       RABBITMQ_URL: ${RABBITMQ_URL:-amqp://guest:guest@rabbitmq:5672}
       RECOMMENDER_URL: ${RECOMMENDER_URL:-http://recomendador:8000}
       ASISTENTE_IA_URL: ${ASISTENTE_IA_URL:-http://asistente-ia:3100}
+      # Chat messages per client (IP) and minute; each one costs 1 to 4 Gemini requests.
+      CHAT_MAX_PER_MINUTE: ${CHAT_MAX_PER_MINUTE:-8}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     networks:
       - red_front

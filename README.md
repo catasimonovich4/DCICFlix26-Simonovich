@@ -325,8 +325,6 @@ El modelo se guarda en el volumen `recomendador_data` (`model.joblib`, escrito e
 - **Explicabilidad:** cada recomendación dice por qué se eligió.
 - **Usuarios reales:** con gustos individuales, el componente colaborativo aporta lo que hoy no puede. Los pesos se ajustan sin tocar el código, y `evaluate.py` permite medirlo.
 
-**Trabajo futuro:** un modelo basado en grafos, como PageRank personalizado sobre un grafo de conocimiento (usuario–película–director–actor–género), o LightGCN. Los dos aprovechan las relaciones de contenido y de interacción a la vez.
-
 ---
 
 ## 8. Ingesta asincrónica

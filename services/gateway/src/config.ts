@@ -6,8 +6,16 @@ function requireEnv(name: string): string {
   return value;
 }
 
+function requirePositiveInt(name: string): number {
+  const value = Number(requireEnv(name));
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`Environment variable ${name} must be a positive integer`);
+  }
+  return value;
+}
+
 export const config = {
-  port: Number(requireEnv('PORT')),
+  port: requirePositiveInt('PORT'),
   mongoUrl: requireEnv('MONGO_URL'),
   mongoDb: requireEnv('MONGO_DB'),
   rabbitmqUrl: requireEnv('RABBITMQ_URL'),

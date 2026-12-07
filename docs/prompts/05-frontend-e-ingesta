@@ -1,0 +1,61 @@
+# Prompt 05 — Frontend funcional e ingesta asincrónica de reseñas
+
+Leé `CLAUDE.md` y `docs/contratos.md` antes de empezar. El objetivo es que el frontend funcione como una plataforma real (catálogo, ficha, selector de usuario, voto + reseña y recomendaciones) y que las reseñas viajen por RabbitMQ. **El diseño visual es básico por ahora**: limpio, oscuro, coherente con los estilos actuales y responsivo, pero sin pulir. Se mejora en un prompt posterior. No toques la limpieza ni el recomendador.
+
+## 1. Gateway — endpoints de lectura
+- `GET /api/movies?search=&genre=&page=&pageSize=`: búsqueda por título sin distinguir mayúsculas (escapando el texto antes de armar la expresión regular), filtro por género y paginado (`pageSize` máximo 50). Devuelve `{ items, total, page, pageSize }` con proyección liviana: `_id`, `title`, `year`, `poster`, `genres` e `imdb.rating`.
+- `GET /api/genres`: lista de géneros distintos, ordenada. Cacheala en memoria cuando la fase sea `listo`.
+- `GET /api/movies/:id`: ficha completa (`plot`, `fullplot`, `cast`, `directors`, `runtime`, `rated`, `countries`, `imdb`, etc.). `404` si no existe y `400` si el id no es un ObjectId válido.
+- `GET /api/movies/:id/reviews?page=&pageSize=`: más recientes primero (las fechas `null` al final). Incluye `user_id`, `user_name`, `rating`, `rating_imputed`, `anonymous`, `comment`, `date` y `createdAt`.
+- `GET /api/users?search=`: usuarios `usr_0001`–`usr_2000` con su `user_name` (tomado de sus reseñas) y su cantidad de reseñas. Calculalo una vez con una agregación, cachealo en memoria y filtralo por id o nombre. Máximo 50 resultados.
+- Todos los endpoints de lectura funcionan en cualquier fase: el catálogo se puede explorar durante el cold start.
+
+## 2. Ingesta asincrónica
+**Gateway — `POST /api/reviews`** con `{ movieId, userId, rating, comment }`:
+- Si la fase no es `listo` → `503`.
+- Validar: `rating` entero entre 1 y 5; `comment` de 1 a 2000 caracteres después de quitar espacios; `userId` dentro del universo; la película existe. Si algo falla → `400` con el motivo.
+- Publicar `review.nueva` en `flix.reviews` como mensaje persistente, con el sobre de `docs/contratos.md`, y responder **`202 Accepted`** con el `id` del mensaje. **El gateway no escribe en Mongo.**
+- Si RabbitMQ no está disponible → `503` (no se pierde en silencio).
+
+**Nuevo servicio `ingesta-worker`** (Node + TS, con las mismas convenciones que el resto):
+- Redes `red_back` y `red_datos`. Depende de rabbitmq y mongo sanos. Sin puertos publicados. Con healthcheck.
+- Declara de forma idempotente el exchange, la cola `ingesta.reviews` (durable, con su DLX) y `ingesta.reviews.dlq`, exactamente como están en los contratos. El gateway también los declara al conectarse.
+- `prefetch` 10 y **ACK manual después de escribir en Mongo**.
+- **Persistencia:** un *upsert* por `{ movie_id, user_id }`, porque el índice único no permite dos votos del mismo usuario. Un voto nuevo del mismo usuario sobre la misma película **reemplaza al anterior**. Guardar `user_name` (tomado de reseñas previas de ese usuario), `rating`, `comment`, `date` y **`createdAt` = ahora** (lo usa el recomendador), con `rating_imputed: false`.
+- **Errores:**
+  - mensaje inválido o que no se puede parsear → `nack` sin reencolar (va a la DLQ);
+  - error transitorio de Mongo → reintentar con backoff hasta 3 veces y, si sigue fallando, mandarlo a la DLQ.
+  
+  Loguear cada caso.
+- Agregá el servicio a la tabla de `CLAUDE.md` y actualizá `docs/contratos.md` si cambia algo.
+
+## 3. Frontend (React Router; sin librerías de UI pesadas)
+- **Encabezado fijo:** logo, buscador por título y **selector de usuario** con búsqueda (por id o nombre, usando `/api/users`). El usuario elegido se recuerda en `localStorage` (envuelto en try/catch). Mostrar `usr_0042 — Leo Roberts`.
+- **Banner de estado:** el que ya existe, basado en `useSystemStatus`.
+- **Inicio `/`:**
+  - fila **"Recomendadas para vos"**, con póster, título y motivo ("Porque te gustó *X*"). Deshabilitada con una leyenda si no está `listo`, y con "Elegí un usuario" si no hay usuario seleccionado;
+  - **catálogo:** grilla de pósters con filtro por género (desde `/api/genres`), búsqueda y paginado.
+- **Ficha `/movies/:id`:**
+  - póster, título, año, duración, géneros, director, reparto, rating de IMDb y `fullplot` (o `plot` si no hay);
+  - **formulario de calificación**: estrellas de 1 a 5 más texto, en una sola acción. Deshabilitado con una leyenda si no está `listo` o si no hay usuario. Al enviar, mostrar "¡Gracias! Tu reseña se está procesando" y refrescar las reseñas a los pocos segundos;
+  - **reseñas de la comunidad:** paginadas, con estrellas, nombre (o "Anónimo"), fecha y una etiqueta **"Nota inferida por IA"** cuando `rating_imputed` es `true`;
+  - fila **"Películas similares"**, enlazada a sus fichas.
+- **Pósters rotos:** muchas URLs del dataset ya no existen. Usar `loading="lazy"` y, ante un error de carga, mostrar un placeholder con el título.
+- `/audit` queda como está, sin enlace en la navegación.
+- Las recomendaciones y los similares usan la forma de respuesta del gateway documentada en los contratos. Si todavía vienen vacías (stub), mostrar un estado vacío prolijo.
+
+## 4. Verificación que tenés que hacer y reportarme
+1. **Flujo completo:** se envía una reseña desde la interfaz (o con `curl` al gateway) → `202` → aparece en Mongo con `createdAt` en pocos segundos → se ve en la ficha.
+2. **Voto repetido** del mismo usuario sobre la misma película: reemplaza al anterior, sin error.
+3. **Validaciones:** rating 0, comentario vacío y usuario o película inexistentes → `400`. Durante el cold start (fase distinta de `listo`) → `503`.
+4. **Sin pérdida de mensajes:** frená el worker, enviá 10 reseñas, mostrá la cola con 10 mensajes en RabbitMQ y levantá el worker. Tienen que quedar las 10 persistidas y la cola vacía.
+5. **DLQ:** publicá a mano un mensaje mal formado; tiene que terminar en `ingesta.reviews.dlq`.
+6. Capturas o descripción de: inicio con un usuario elegido, ficha con reseñas y la etiqueta de IA, y el banner con los controles bloqueados durante un cold start.
+7. `verify-isolation.sh` (agregá una comprobación para `ingesta-worker`: no tiene que resolver `frontend`) y `verify-clean.sh` siguen dando PASS.
+8. Archivos creados o modificados, decisiones tomadas y riesgos.
+
+## 5. Git y cupo del LLM
+- Seguí las reglas de `CLAUDE.md` ("Flujo de Git" y "Cupo del LLM").
+- Rama: `feat/frontend-e-ingesta`, creada desde `develop` actualizado.
+- Ninguna verificación de este prompt necesita un cold start con LLM. **No uses `docker compose down -v`.** Si querés ver el banner y los controles bloqueados de la verificación 6, hacé un cold start **sin LLM**.
+- Al terminar: push de la rama, lista de commits y descripción sugerida para el PR hacia `develop`.

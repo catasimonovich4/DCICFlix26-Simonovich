@@ -353,7 +353,12 @@ La interfaz muestra el resultado del LLM del agente:
 
 ### Traducción multilingüe (servicio `asistente-ia`)
 
-Un selector en el encabezado elige el idioma del **contenido** (sinopsis y reseñas, no los menús): **Contenido original (EN)** (por defecto) o "Traducir contenido: **Español** / **Português** / **Français** / **Italiano**". La elección se recuerda en el navegador.
+En la ficha de cada película, junto a la sinopsis, un control **"🌐 Traducir:"** elige entre **Original** (por defecto), **Español**, **Português**, **Français** e **Italiano**. La elección se recuerda en el navegador y se aplica al abrir otras fichas.
+
+**Por qué el selector está solo en la ficha y no en el encabezado:**
+
+- **Claridad para el usuario:** en el encabezado daba a entender que se traducía toda la interfaz. Junto a la sinopsis queda claro qué se traduce: el contenido de esa ficha, no los menús.
+- **Cupo:** cada texto nuevo consume solicitudes del nivel gratuito de Gemini, compartido con el agente de limpieza. El inicio, el catálogo y la búsqueda nunca traducen nada; solo se traduce lo que el usuario está leyendo en la ficha que abrió.
 
 | Aspecto | Implementación |
 |---|---|

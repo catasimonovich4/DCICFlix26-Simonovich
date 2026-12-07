@@ -34,7 +34,7 @@ async function persistWithRetries(db: Db, message: ConsumeMessage): Promise<void
   }
 }
 
-async function handle(channel: Channel, db: Db, message: ConsumeMessage): Promise<void> {
+export async function handle(channel: Channel, db: Db, message: ConsumeMessage): Promise<void> {
   try {
     await persistWithRetries(db, message);
     channel.ack(message);

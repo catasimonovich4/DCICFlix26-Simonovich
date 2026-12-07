@@ -1,0 +1,77 @@
+# Prompt 07 — Limpieza de código, README final y verificación desde un clon limpio
+
+Leé `CLAUDE.md`, `docs/contratos.md`, `docs/evaluacion.md` y el enunciado (`docs/` o la raíz, si está en el repo) antes de empezar. Seguí las reglas de "Flujo de Git" y "Cupo del LLM". Rama: `chore/readme-y-cierre`, creada desde `develop` actualizado.
+
+Esta es la tarea de cierre antes de la entrega. **No agregues funcionalidades.** El objetivo es que el repo quede limpio, documentado y verificado tal como lo van a ejecutar los docentes.
+
+## 1. Caché del frontend
+Configurá Nginx para que `index.html` se sirva con `Cache-Control: no-cache` y los assets con hash (`/assets/*`) con caché larga e `immutable`. Motivo: después de un rebuild, un navegador con caché siguió usando el bundle viejo y mostró un bug ya corregido.
+
+## 2. Revisión de calidad del código (la rúbrica evalúa esto explícitamente)
+Recorré **todos** los servicios y reportá qué cambiaste en cada uno:
+- **Código muerto:** funciones, exports, archivos, componentes, variables de entorno o endpoints que nadie usa. Usá herramientas para detectarlo (por ejemplo, `knip` o `ts-prune` en los servicios TS y `vulture` en Python), ejecutadas **sin agregarlas como dependencias del proyecto**.
+- **Dependencias superfluas:** paquetes en `package.json` o `requirements` que no se importan.
+- **Restos de depuración:** `console.log`, `print`, TODOs olvidados, código comentado, archivos de prueba sueltos.
+- **Comentarios genéricos de IA** (que repiten lo que dice el código): eliminarlos. Dejar solo los que explican un **porqué** no obvio.
+- **Consistencia entre servicios:** misma estructura (`config`, `logger`, conexión a Mongo y RabbitMQ con reintentos), mismo estilo de logs, nombres coherentes. Unificá solo donde sea barato y seguro; lo demás, listalo.
+- **Variables de entorno:** que todas las del compose se usen y todas las usadas tengan default en el compose, salvo `LLM_API_KEY`.
+
+Después de cada cambio, el sistema tiene que seguir funcionando igual. **Ningún cambio de comportamiento.**
+
+## 3. README.md final (en español, técnico y conciso; con tablas y diagramas más que texto)
+Tiene que cubrir **todos** los puntos de la sección 9 del enunciado. Estructura:
+
+1. **DCIC-Flix26:** una línea de descripción. Integrantes: `<completar>`.
+2. **Ejecución:**
+   - requisitos: Docker con Compose v2 y los puertos 8080 y 15672 libres;
+   - pasos: clonar el repo, **colocar en la raíz el `.env` entregado por Moodle** (o crearlo desde `.env.example`) y ejecutar `docker compose up --build`;
+   - qué esperar: el **primer arranque tarda ~6–7 min**, por la imputación con el LLM en el nivel gratuito. Mientras tanto el catálogo se puede navegar, y las recomendaciones y los votos están bloqueados. Los arranques siguientes quedan listos en segundos;
+   - URLs: app (`http://localhost:8080`), auditoría (`/audit`) y panel de RabbitMQ (`:15672`, `guest/guest`);
+   - cómo reiniciar desde cero (`down -v`) y su costo en el cupo del LLM. Cómo hacer un cold start sin LLM. Qué pasa si falta el `.env`.
+3. **Arquitectura y redes:**
+   - **diagrama Mermaid** (GitHub lo renderiza) con los servicios, las tres redes y las flechas de comunicación;
+   - tabla de servicios: responsabilidad, tecnología y redes;
+   - **justificación de las redes:** mínimo privilegio; el frontend solo en `red_front` y sin forma de resolver `mongo` (cómo lo comprueba `verify-isolation.sh`); `red_datos` es `internal`; el gateway es el único puente;
+   - decisiones de comunicación: RabbitMQ solo para las reseñas (acordado con la cátedra), y coordinación por `system_state` con consulta periódica. Incluí la justificación: es una consulta de costo despreciable, acotada al cold start, evita acoplar el agente y el recomendador, y un mecanismo push no eliminaría la verificación del estado al arrancar, que es necesaria para el warm start;
+   - si existe un servicio de preparación del dataset (por permisos en hosts Linux), explicá por qué.
+4. **Ciclo de vida:** diagrama de secuencia Mermaid del cold start (`iniciando → curando → indexando → listo`) y explicación del warm start, del modelo perdido y del paso del LLM pendiente.
+5. **Agente de limpieza:**
+   - tabla con cada regla: qué detecta, cómo corrige y **cuántos casos corrigió**, con los números reales de la auditoría;
+   - decisiones tomadas: valor absoluto en negativos verificado con casos reales; reseñas anónimas conservadas y excluidas de la personalización; fechas `DD/MM/YYYY`; notas de IMDb fuera de rango a `null`; comentarios cortos legítimos conservados; deduplicación con reasignación de reseñas;
+   - idempotencia y escrituras en lote.
+6. **Uso del LLM en el agente:** Gemini en el nivel gratuito, con lotes, JSON estricto, validación, reintentos, ritmo respetando el cupo y reanudación si falta la clave. Distribución de las notas imputadas. Por qué una API externa y no un modelo local.
+7. **Auditoría `/audit`:** confirmación explícita de que la ruta existe, no está enlazada en la navegación y muestra métricas macro, corridas y detalle con antes/después y justificaciones del LLM.
+8. **Motor de recomendaciones (la sección más profunda):**
+   - diagnóstico de los datos que motivó el diseño (densidad: reseñas por película y por usuario, películas sin reseñas);
+   - el híbrido: sopa TF-IDF, similares con ajuste por calidad (fórmula WR), SVD de Surprise, combinación de candidatos con pesos y el motivo de cada recomendación;
+   - baja latencia: todo precalculado al entrenar, con los **números medidos** (p50 y p95);
+   - actualización con reseñas nuevas (`createdAt` y watermark), reentrenamiento en segundo plano y persistencia para el warm start;
+   - **evaluación offline:** resultados de `docs/evaluacion.md` con una interpretación honesta (en este dataset sintético las notas dependen de la calidad de la película y no de gustos individuales; por qué igual se justifica el híbrido: películas sin reseñas, explicabilidad y escenario con usuarios reales);
+   - trabajo futuro: un modelo basado en grafos (PageRank personalizado sobre un grafo de conocimiento) o LightGCN.
+9. **Ingesta asincrónica:** flujo, confirmación del broker, ACK manual, DLQ, upsert, garantía de no pérdida y cómo se verificó.
+10. **Integraciones con LLM en la interfaz:** describí con honestidad lo que hay hoy (las notas inferidas por IA se muestran etiquetadas). Dejá un marcador visible `<!-- ACTUALIZAR si se implementa traducción/chat -->`.
+11. **Verificación:** tabla de scripts (`verify-isolation.sh`, `verify-clean.sh`, `bench-recs.sh`, `bench-search.sh` y `evaluate.py`), qué comprueba cada uno y cómo correrlo.
+12. **Desarrollo asistido por IA:** el código se desarrolló con Claude Code a partir de prompts versionados en `docs/prompts/`, revisados e integrados por el equipo. Cada tarea se verificó con los scripts anteriores.
+13. **Estructura del repositorio:** un árbol breve.
+
+## 4. Verificación final desde un clon limpio (como los docentes)
+1. Frená el stack de trabajo con `docker compose down` (**sin `-v`**).
+2. Cloná el repo remoto (rama `develop`, ya con tu rama pusheada o mergeada; si hace falta, cloná tu rama) en una **carpeta temporal fuera del proyecto**. El nombre de carpeta distinto hace que Compose use volúmenes separados y la base de trabajo no se toque.
+3. En el clon, levantá con un cold start **sin LLM** (`--env-file` como documenta el README). Solo en este clon, al final, se permite `down -v`, porque no consume cupo.
+4. Comprobá y reportá:
+   - todo levanta sin pasos manuales, y el tiempo hasta `listo`;
+   - `verify-isolation.sh` y `verify-clean.sh` dan PASS;
+   - `bench-recs.sh` y `bench-search.sh` (p50 y p95);
+   - flujo de reseña de punta a punta;
+   - `/audit` carga;
+   - warm start (`down` + `up`): tiempo hasta `listo`.
+   
+   Si es posible, repetí la simulación de permisos de un host Linux que se hizo en el prompt 01 y reportá el resultado. **No corrijas nada sin avisarme.**
+5. Borrá el clon temporal y sus volúmenes, y volvé a levantar el stack de trabajo con `docker compose up` (sin `-v`).
+
+## 5. Autoevaluación contra la rúbrica
+Al final del reporte, armá una tabla con cada criterio de la rúbrica del enunciado (orquestación y redes, agente y LLM, recomendador, frontend y LLM en la UI, mensajería, calidad del código): qué evidencia hay en el repo, qué nivel estimás y **qué falta** para el nivel excelente. Sé crítico.
+
+## 6. Cierre
+- Solicitudes a Gemini usadas (debería ser 0).
+- Push de la rama, lista de commits y descripción sugerida para el PR hacia `develop`.

@@ -6,6 +6,12 @@ COPY tsconfig.json ./
 COPY src ./src
 RUN npm run build
 
+# Only built with `docker build --target test` (scripts/test-all.sh); the final image never has it.
+FROM build AS test
+COPY tsconfig.test.json vitest.config.ts ./
+COPY test ./test
+RUN npm test
+
 FROM node:22.23.5-alpine3.24 AS prod-deps
 WORKDIR /app
 COPY package.json package-lock.json ./

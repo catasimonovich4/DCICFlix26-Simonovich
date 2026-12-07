@@ -4,7 +4,16 @@ import { callRecommender } from './recommender.js';
 import { readSystemState, UNKNOWN_STATE } from './system-state.js';
 
 // Shapes of the recommender responses and of the enriched items (docs/contratos.md).
-type Reason = { type: 'porque_te_gusto'; movieId: string } | { type: 'popular' };
+type Reason =
+  | { type: 'porque_te_gusto' | 'joya_poco_vista'; movieId: string }
+  | { type: 'mismo_director'; movieId: string; director: string }
+  | { type: 'mismo_actor'; movieId: string; actor: string }
+  | { type: 'gustos_parecidos' | 'popular' };
+
+// The reasons that refer to a liked movie also carry its title.
+type EnrichedReason =
+  | Exclude<Reason, { movieId: string }>
+  | (Extract<Reason, { movieId: string }> & { title: string | null });
 
 interface RecommenderItem {
   movieId: string;
@@ -23,7 +32,7 @@ interface MovieCard {
 type EnrichedItem = MovieCard & {
   movieId: string;
   score: number;
-  reason?: { type: 'porque_te_gusto'; movieId: string; title: string | null } | { type: 'popular' };
+  reason?: EnrichedReason;
 };
 
 interface MovieDoc {
@@ -63,7 +72,7 @@ async function enrich(db: Db, items: RecommenderItem[]): Promise<EnrichedItem[]>
   const ids = new Set<string>();
   for (const item of items) {
     ids.add(item.movieId);
-    if (item.reason?.type === 'porque_te_gusto') {
+    if (item.reason && 'movieId' in item.reason) {
       ids.add(item.reason.movieId);
     }
   }
@@ -89,9 +98,7 @@ async function enrich(db: Db, items: RecommenderItem[]): Promise<EnrichedItem[]>
       ...card,
       ...(reason && {
         reason:
-          reason.type === 'porque_te_gusto'
-            ? { ...reason, title: byId.get(reason.movieId)?.title ?? null }
-            : reason,
+          'movieId' in reason ? { ...reason, title: byId.get(reason.movieId)?.title ?? null } : reason,
       }),
     });
   }

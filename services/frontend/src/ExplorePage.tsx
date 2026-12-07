@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type { MatchReason, MovieDetail, MovieSummary, Page, Reason, RecommendedMovie } from './api';
 import { CardSkeletons, ImdbRating, MovieCard, MovieRow, Pagination, Poster, type CardMovie } from './components';
@@ -38,15 +38,57 @@ function fromRecommendation(movie: RecommendedMovie): CardMovie {
   return { id: movie.movieId, title: movie.title ?? 'Sin título', poster: movie.poster, year: movie.year, rating: movie.imdb.rating };
 }
 
-function ReasonBadge({ reason }: { reason?: Reason }) {
-  if (reason?.type === 'porque_te_gusto' && reason.title) {
-    return (
-      <>
-        Porque te gustó <em>{reason.title}</em>
-      </>
-    );
+const POPULAR = {
+  label: <>Popular entre todos</>,
+  detail: 'De las mejor puntuadas en IMDb (puntaje ponderado por cantidad de votos).',
+};
+
+/** Short label of a recommendation's reason (chip or card badge) and the detail for its tooltip. */
+function describeReason(reason?: Reason): { label: ReactNode; detail: string } {
+  switch (reason?.type) {
+    case 'porque_te_gusto':
+      if (!reason.title) return POPULAR;
+      return {
+        label: <>Porque te gustó <em>{reason.title}</em></>,
+        detail: `Se parece a ${reason.title}, una de las que mejor calificaste.`,
+      };
+    case 'mismo_director':
+      return {
+        label: reason.title ? <>Del mismo director que <em>{reason.title}</em></> : <>Dirigida por <em>{reason.director}</em></>,
+        detail: `Dirigida por ${reason.director}${reason.title ? `, como ${reason.title}, que te gustó` : ''}.`,
+      };
+    case 'mismo_actor':
+      return {
+        label: reason.title ? <>Con <em>{reason.actor}</em> (también en <em>{reason.title}</em>)</> : <>Con <em>{reason.actor}</em></>,
+        detail: `${reason.actor} actúa en esta película${reason.title ? ` y en ${reason.title}, que te gustó` : ''}.`,
+      };
+    case 'gustos_parecidos':
+      return {
+        label: <>Popular entre usuarios con gustos parecidos</>,
+        detail: 'Los usuarios que califican parecido a vos la puntuaron alto (filtrado colaborativo).',
+      };
+    case 'joya_poco_vista':
+      return {
+        label: <>Joya poco vista</>,
+        detail: `Nadie la reseñó todavía: llegó por su parecido${reason.title ? ` con ${reason.title}` : ' con lo que te gusta'}.`,
+      };
+    default:
+      return POPULAR;
   }
-  return <>Popular entre todos</>;
+}
+
+function ReasonChip({ reason }: { reason: Reason }) {
+  const { label, detail } = describeReason(reason);
+  return (
+    <span className="chip chip--accent" title={detail}>
+      <span>{label}</span>
+    </span>
+  );
+}
+
+function ReasonBadge({ reason }: { reason?: Reason }) {
+  const { label, detail } = describeReason(reason);
+  return <span title={detail}>{label}</span>;
 }
 
 interface HeroItem extends CardMovie {
@@ -117,11 +159,7 @@ function Hero({ items, eyebrow }: { items: HeroItem[] | null; eyebrow: string })
           <h1 className="hero__title brand-heading">{current.title}</h1>
           <p className="hero__meta">
             {current.year && <span className="chip">{current.year}</span>}
-            {current.reason && (
-              <span className="chip chip--accent">
-                <ReasonBadge reason={current.reason} />
-              </span>
-            )}
+            {current.reason && <ReasonChip reason={current.reason} />}
           </p>
           <p className="hero__plot justified" lang="en">{plot ? shorten(plot) : detail ? 'Sin sinopsis.' : ' '}</p>
           <div className="hero__actions">

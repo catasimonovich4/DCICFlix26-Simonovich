@@ -1,0 +1,30 @@
+# Prompt 06 — Fix de navegación del logo y búsqueda ampliada
+
+Leé `CLAUDE.md` antes de empezar. Seguí las reglas de "Flujo de Git" y "Cupo del LLM". Rama: `fix/navegacion-y-busqueda`, creada desde `develop` actualizado. **No uses `docker compose down -v`**: nada de esta tarea necesita un cold start.
+
+## 1. Bug: el logo deja la página en blanco
+- **Síntoma:** desde cualquier vista (por ejemplo, la ficha de una película o el inicio con una búsqueda activa), al hacer clic en el logo la URL cambia a `localhost:8080/`, pero la página queda en blanco. Con F5 carga bien.
+- Reproducilo con Playwright y revisá los errores de la consola del navegador. Una pantalla en blanco suele ser un error de render de React, por ejemplo un estado o parámetro de búsqueda que queda en un valor inesperado, o un `<a href>` en lugar de `<Link>`.
+- Corregí la **causa raíz**, no un parche (nada de forzar una recarga completa).
+- Agregá un **Error Boundary** de React a nivel de la app. Si en el futuro falla el render, tiene que mostrarse un mensaje con un botón "Volver al inicio", nunca una página en blanco.
+- Verificá la navegación con el logo desde: el inicio, el inicio con búsqueda y filtro activos, la ficha de una película, la página 3 del catálogo y `/audit`.
+
+## 2. Búsqueda ampliada
+El buscador del encabezado tiene que encontrar películas por **título, director, actor, género y año**, no solo por título.
+- **Un solo campo de búsqueda.** El texto se busca, sin distinguir mayúsculas y escapado, en `title`, `directors`, `cast` y `genres`.
+  - Si el texto es un año de 4 dígitos, también busca por `year`.
+  - Ejemplos: `nolan` → películas de Christopher Nolan; `tom hanks` → películas con Tom Hanks; `1994` → películas de ese año; `comedy` → comedias; `matrix` → por título.
+- **Orden de relevancia:** primero las coincidencias en el título, después en director o reparto, después en el resto. Dentro de cada grupo, por `imdb.votes`, como el catálogo actual.
+- **En cada resultado de búsqueda,** mostrar por qué coincidió cuando no fue por el título. Por ejemplo, "Director: Christopher Nolan" o "Reparto: Tom Hanks".
+- El filtro por género del catálogo sigue funcionando y **se combina** con la búsqueda.
+- **En la ficha,** los nombres del director y de cada actor son enlaces que abren el catálogo buscando por esa persona.
+- **Rendimiento:** la búsqueda tiene que responder en menos de 300 ms a través del gateway. Elegí el enfoque (consulta `$or` con índices, índice de texto, etc.), justificalo en `docs/contratos.md` y medí p50 y p95 con 50 consultas variadas.
+
+## 3. Verificación que tenés que hacer y reportarme
+1. **Navegación con el logo:** sin pantallas en blanco en los cinco casos de la sección 1, y sin errores en la consola.
+2. **Error Boundary:** forzá un error de render de prueba (y después sacalo) y mostrá que aparece el mensaje con el botón.
+3. **Búsqueda:** resultados de los cinco ejemplos de la sección 2, con el motivo de la coincidencia, más una combinación con el filtro por género (por ejemplo, `tom hanks` + `Drama`).
+4. Los enlaces de director y actor desde la ficha funcionan.
+5. Latencia de la búsqueda (p50 y p95).
+6. `verify-isolation.sh` y `verify-clean.sh` siguen dando PASS. Solicitudes a Gemini: 0.
+7. Push de la rama, lista de commits y descripción sugerida para el PR hacia `develop`.

@@ -1,0 +1,37 @@
+# Prompt 08b — Deduplicación ajustada y tests automatizados
+
+Leé `CLAUDE.md` antes de empezar. Seguí las reglas de "Flujo de Git" y "Cupo del LLM". Rama: `chore/dedup-y-tests`, creada desde `develop` actualizado.
+
+## 1. Housekeeping
+- Ya está en `develop` el servicio `dataset-prep`, que resuelve el arranque en hosts Linux. **No agregues ninguna nota de `chmod`.**
+- En `CLAUDE.md` ("Flujo de Git"), sacá `dataset/*.json` de la lista de archivos que nunca se commitean: quedó obsoleto.
+- Commiteá en esta rama los archivos de `docs/prompts/` que todavía no están versionados (prompts 00 y 03 a 12). Revisá antes que no contengan claves.
+
+## 2. Deduplicación ajustada
+Un análisis previo del dataset crudo mostró que la clave actual (título + año + primer director) **ya detecta casi todos los duplicados**. Los únicos casos adicionales reales son variantes con artículo inicial (por ejemplo, `Cross of Iron` / `The Cross of Iron`). En cambio, una comparación difusa por similitud de texto **fusionaría películas distintas**: `Nymphomaniac Vol. I` / `Vol. II`, `Infernal Affairs 2` / `3`, `The Disappearance of Eleanor Rigby: Her` / `Him` y `Tai Chi Hero` / `Tai Chi Zero`, todas del mismo año y director.
+
+Implementá:
+- **Normalización del título para la clave de deduplicación:** minúsculas, sin acentos, sin signos de puntuación, espacios colapsados y **sin artículo inicial en inglés** (`the`, `a`, `an`, también en la forma `Title, The`). **Sin comparación difusa.**
+- **Título de la película ganadora:** si entre las copias hay variantes que difieren en mayúsculas o en el artículo, conservar la versión con mayúsculas correctas y artículo (`The Cross of Iron` antes que `cross of iron`). Registrar el cambio en la auditoría.
+- Documentá en el README (sección de limpieza) este análisis, con los ejemplos de pares que **no** se fusionan y por qué.
+- Aplicalo sobre la base actual con `CLEANING_FORCE=true`. No hay ratings pendientes, así que el paso del LLM no hace solicitudes; confirmalo y reportá cuántas solicitudes hubo (tiene que ser 0). Reportá cuántas películas se fusionaron además de las 691 y cuáles. Verificá que el recomendador reentrene en segundo plano (cambió `cleaning.finishedAt`) y que `verify-clean.sh` siga dando PASS.
+
+## 3. Tests automatizados
+- **TypeScript (agente, gateway, worker):** Vitest como dependencia de desarrollo (no entra en la imagen final).
+  - **agente:** tests unitarios de **cada regla** con casos reales del dataset: años (`"1981è"`, `"circa 1934"`, negativos), duraciones (`"100 min"`, `"1h 15m"`, negativas), géneros con `,` `/` `|`, IMDb, fechas (`DD/MM/YYYY`, ISO, timestamp, `"yesterday"`), comentarios basura frente a cortos legítimos, usuarios anónimos, clave de deduplicación (incluidos los pares que **no** deben fusionarse) y validación de la respuesta del LLM (JSON inválido, ids ajenos, notas fuera de rango). Mockear el cliente de Gemini: **ningún test llama a la API real**.
+  - **gateway:** validación de `POST /api/reviews` (400 y 503), escape de la búsqueda, lógica de relevancia y paginado.
+  - **worker:** clasificación de mensajes (válido, inválido → DLQ) y construcción del upsert.
+- **Python (recomendador):** pytest, sin entrar en la imagen final.
+  - Fórmula WR, normalización, combinación híbrida y motivo, con un dataset mínimo armado en el test.
+  - Exclusión de películas ya vistas.
+  - Que el usuario sin reseñas reciba el fallback.
+- **Un solo comando para correr todo:** `scripts/test-all.sh`, que ejecuta los tests de cada servicio **dentro de Docker** (por ejemplo, con una etapa `test` en cada Dockerfile y `docker build --target test`). Así no hace falta tener Node ni Python instalados, y no se modifica la imagen de producción.
+- Agregá la sección de tests al README (qué cubren y cómo correrlos) y a la tabla de verificación.
+
+## 4. Verificación que tenés que hacer y reportarme
+1. `CLAUDE.md` actualizado y prompts versionados en `docs/prompts/`.
+2. Resultado de la deduplicación ajustada: fusiones nuevas, títulos corregidos y 0 solicitudes a Gemini.
+3. `scripts/test-all.sh`: cantidad de tests por servicio, todos en verde, y el tiempo total.
+4. Las imágenes de producción no incluyen Vitest ni pytest (mostralo).
+5. `verify-isolation.sh` y `verify-clean.sh` dan PASS.
+6. Push de la rama, lista de commits y descripción sugerida para el PR hacia `develop`.

@@ -1,0 +1,88 @@
+# Prompt 04 — Motor de recomendaciones real (híbrido)
+
+Leé `CLAUDE.md` y `docs/contratos.md` antes de empezar. El objetivo es reemplazar el stub de entrenamiento del `recomendador` por un **recomendador híbrido real** y conectar sus resultados al gateway. **No cambies las reglas de arranque** (warm start, modelo perdido, espera de la limpieza por consulta periódica); solo se agregan las que se indican abajo.
+
+## 0. Antes de escribir código: verificar `scikit-surprise`
+
+- Agregá `scikit-surprise`, `scikit-learn`, `numpy`, `scipy`, `pandas` y `joblib`, y construí la imagen. Surprise a veces no compila con versiones nuevas de Python o NumPy: fijá las versiones que funcionen y, si hace falta, instalá herramientas de compilación **solo en una etapa de build** (multi-stage).
+- Si después de intentarlo de verdad Surprise no se puede instalar, **frená y reportame** antes de reemplazarlo por otra cosa. El uso de Surprise fue acordado con el profesor.
+
+## 1. Datos de entrada (leídos de Mongo, ya limpios)
+
+- **Películas:** `_id`, `title`, `year`, `genres`, `directors`, `cast`, `plot`, `imdb.rating` e `imdb.votes`.
+- **Reseñas para entrenar:** solo las que tienen `user_id` string (se excluyen las anónimas) y `rating` entero entre 1 y 5 (incluidas las imputadas por el LLM).
+
+## 2. Parte de contenido (TF-IDF)
+
+- "Sopa" por película: géneros (con más peso, por ejemplo repetidos dos veces), directores y los 3 primeros actores. Los nombres van como un solo token, sin espacios (`ChristopherNolan`), y se suma el texto de `plot`.
+- `TfidfVectorizer` con stop words en inglés y `min_df` ≥ 2. Vectores normalizados en L2.
+- **Similares por película:** top 20 por similitud coseno, calculado por bloques (producto disperso) para no materializar la matriz de 20k × 20k.
+- **Ajuste por calidad:** puntaje final = `w_sim · similitud + w_q · WR_normalizado`, con defaults 0,85 / 0,15 configurables por variables de entorno.
+  - `WR = (v/(v+m))·R + (m/(v+m))·C`, donde `C` es el promedio de `imdb.rating` del catálogo y `m` el percentil 80 de `imdb.votes`. Si falta `R` o `v`, usar `C`.
+
+## 3. Parte colaborativa (SVD de Surprise)
+
+- `SVD(n_factors=50, n_epochs=20, reg_all=0.05)` (configurables), entrenado sobre todas las reseñas válidas.
+- **No** uses `predict()` película por película: calculá las notas de cada usuario contra todas las películas de una vez con NumPy, usando lo aprendido por el modelo (`pu`, `qi`, `bu`, `bi` y la media global).
+
+## 4. Híbrido para "Recomendadas para vos" (precalculado para cada usuario `usr_0001`–`usr_2000`)
+
+1. **Candidatos:**
+   - top 200 del SVD;
+   - top 200 por contenido, usando el **perfil del usuario**: el promedio de los vectores TF-IDF de las películas que puntuó con 4 o 5 (si no tiene ninguna, las de nota mayor o igual a su promedio);
+   - top 50 por WR, como respaldo.
+2. **Excluir** las películas que el usuario ya reseñó.
+3. **Puntaje:** normalizar cada componente a [0, 1] entre los candidatos y combinar `α·svd + β·contenido + γ·calidad`, con defaults 0,5 / 0,35 / 0,15 configurables.
+   - Si una película no tiene vector SVD (nadie la reseñó), su componente SVD es la estimación del modelo para ese usuario solo con sesgos (media global + `bu`).
+4. **Motivo de cada recomendación:** la película que el usuario puntuó alto y que más se parece a la recomendada, por ejemplo `{ "type": "porque_te_gusto", "movieId": "..." }`. Si no hay una parecida, `{ "type": "popular" }`.
+5. Guardar el top 20 por usuario. Un usuario válido sin reseñas recibe el top por WR.
+
+## 5. Persistencia y versiones
+
+- Guardar en el volumen `recomendador_data` con `joblib`: vectorizador, matriz TF-IDF, similares, tops por usuario, modelo SVD y metadatos (`modelVersion`, `trainedAt`, `cleaningFinishedAt` usado y cantidad de reseñas).
+- Escritura atómica: guardar en un archivo temporal y renombrar.
+- El modelo en memoria se reemplaza de una sola vez (una única referencia), para que una consulta nunca vea un modelo a medio cargar.
+
+## 6. Actualización en segundo plano (nueva lógica)
+
+Un bucle cada `REFRESH_INTERVAL_S` (default 60) que **nunca bloquea las consultas**:
+
+- **Reseñas nuevas:** buscar reseñas con `createdAt` posterior al `dataWatermark`. Documentá en `docs/contratos.md` que el ingesta-worker **debe** guardar `createdAt` (ISODate) en cada reseña nueva.
+  - Por cada usuario afectado, recalcular en el momento su perfil de contenido y su top 20, usando su vector SVD actual si existe.
+  - Cada `RETRAIN_EVERY_N_REVIEWS` reseñas nuevas acumuladas (default 50), reentrenar todo en un hilo aparte y reemplazar el modelo al terminar.
+- **Cambios de la limpieza:** si `system_state.cleaning.finishedAt` es posterior al `cleaningFinishedAt` del modelo (por ejemplo, porque el paso del LLM se completó en un arranque posterior), reentrenar todo en segundo plano. Mientras tanto se sigue sirviendo el modelo anterior y la fase sigue en `listo`.
+
+## 7. Endpoints del recomendador
+
+- `GET /recommendations/user/{user_id}?limit=20` → `[{ movieId, score, reason }]`. Si el usuario está fuera del universo: `404`.
+- `GET /similar/{movie_id}?limit=12` → `[{ movieId, score }]`. Si la película no existe: `404`.
+- Las respuestas son búsquedas en memoria, **sin cálculo en la petición**.
+
+## 8. Gateway
+
+- `GET /api/recommendations/user/:userId` y `GET /api/movies/:id/similar` completan cada resultado con `title`, `poster`, `year`, `genres` e `imdb.rating` mediante **una sola** consulta `$in` a Mongo con proyección. Para los motivos `porque_te_gusto`, incluir también el título de la película de referencia.
+- Agregar el header `Server-Timing` con el tiempo total.
+
+## 9. Evaluación offline — `services/recomendador/evaluate.py`
+
+Un script que se ejecuta dentro del contenedor (no al arrancar):
+
+- separar un 20% de las reseñas de cada usuario como prueba;
+- medir el RMSE del SVD contra un baseline de media + sesgos;
+- medir precision@10 y recall@10 (consideran relevante una nota ≥ 4) de: solo popularidad, solo SVD, solo contenido e híbrido.
+
+Guardar los resultados en `docs/evaluacion.md`, con una tabla y una conclusión breve. Es material para el README.
+
+## 10. Verificación que tenés que hacer y reportarme
+
+1. La imagen construye con Surprise (versiones fijadas).
+2. **Cold start:** tiempo de entrenamiento y memoria aproximada del contenedor.
+3. **Latencia:** un script `scripts/bench-recs.sh` con 200 consultas a cada endpoint **a través del gateway**. Reportar p50 y p95, que tienen que estar por debajo de 100 ms.
+4. **Coherencia:**
+   - para 3 usuarios: su top 5 de películas mejor puntuadas, al lado de sus 10 recomendaciones con motivo;
+   - los similares de 3 películas conocidas (buscalas por título, por ejemplo _The Matrix_, _Toy Story_ o alguna de Christopher Nolan).
+5. **Warm start:** carga el modelo sin entrenar.
+6. **Reseña nueva:** insertá a mano una reseña con `createdAt` actual para un usuario. Dentro de `REFRESH_INTERVAL_S`, sus recomendaciones cambian; el resto del sistema no se ve afectado.
+7. Resultados de `evaluate.py`.
+8. `verify-isolation.sh` y `verify-clean.sh` siguen dando PASS.
+9. Archivos creados o modificados, decisiones tomadas y riesgos.

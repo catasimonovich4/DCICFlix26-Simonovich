@@ -1,0 +1,31 @@
+# Prompt 08 — Arranque en hosts Linux: servicio `dataset-prep`
+
+Leé `CLAUDE.md` antes de empezar. Seguí las reglas de "Flujo de Git" y "Cupo del LLM". Rama: `fix/dataset-prep-linux`, creada desde `develop` actualizado.
+
+## Problema (ya diagnosticado en el prompt 07)
+
+`mongo-init.sh` descomprime y borra archivos dentro de `/docker-entrypoint-initdb.d` y corre como uid 999. En un host Linux, la carpeta `./dataset` clonada pertenece al usuario del host con permisos 755. La descompresión falla, Mongo queda con la base vacía y el stack no arranca nunca. **Implementá la alternativa recomendada**, sin modificar nada dentro de `dataset/`.
+
+## Implementación
+
+- Nuevo servicio `dataset-prep` en el compose:
+  - imagen oficial liviana con versión fija (alpine o busybox);
+  - `./dataset` montado de **solo lectura**;
+  - copia su contenido a un volumen nombrado (por ejemplo, `mongo_initdb`), vaciándolo antes para que sea idempotente;
+  - asigna como dueño al uid y gid 999 y termina con código 0;
+  - `restart: "no"`, sin redes (`network_mode: none`) y sin puertos.
+- `mongo` monta ese volumen en `/docker-entrypoint-initdb.d` (en lugar de `./dataset`) y agrega `depends_on: dataset-prep: condition: service_completed_successfully`.
+- En el warm start, `dataset-prep` vuelve a correr (tarda menos de un segundo) y Mongo no reimporta, porque su volumen de datos ya existe. Confirmalo.
+- Si la línea `dataset/*.json` del `.gitignore` queda obsoleta (ya no se escriben archivos en el host), sacala.
+- Actualizá el README (sección de arquitectura: por qué existe `dataset-prep`), la tabla de servicios de `CLAUDE.md` y el diagrama Mermaid.
+
+## Verificación que tenés que hacer y reportarme
+
+Usá siempre un proyecto de Compose separado (`COMPOSE_PROJECT_NAME=...`, porque el compose fija `name:`) y cold starts **sin LLM**. **Nunca toques los volúmenes del stack de trabajo.**
+
+1. **Simulación de host Linux** (carpeta con permisos 755 y dueño uid 1000, como en el prompt 07): el cold start completa la carga y llega a `listo`.
+2. **Caso normal (Windows):** cold start hasta `listo`, con 19.842 películas importadas antes de la limpieza.
+3. **Warm start:** Mongo no reimporta (mostralo en los logs) y el tiempo hasta `listo` es similar al actual (~19 s).
+4. `verify-isolation.sh` y `verify-clean.sh` dan PASS.
+5. Borrá los proyectos de prueba y sus volúmenes. El stack de trabajo queda igual que antes. Solicitudes a Gemini: 0.
+6. Push de la rama, lista de commits y descripción sugerida para el PR hacia `develop`.

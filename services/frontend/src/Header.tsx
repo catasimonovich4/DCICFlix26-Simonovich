@@ -21,7 +21,9 @@ function MovieSearch() {
   const [text, setText] = useState(params.get('search') ?? '');
 
   // Keeps the box in sync when the search changes from elsewhere (e.g. the back button).
-  useEffect(() => setText(params.get('search') ?? ''), [params]);
+  useEffect(() => {
+    setText(params.get('search') ?? '');
+  }, [params]);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();

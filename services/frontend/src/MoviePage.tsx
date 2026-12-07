@@ -217,6 +217,10 @@ function MovieView({ id }: { id: string }) {
 
 export function MoviePage() {
   const { id = '' } = useParams();
-  useEffect(() => window.scrollTo({ top: 0 }), [id]);
+  // Block body: scrollTo returns a Promise in current browsers, and an effect must return
+  // nothing or a cleanup function (React calls whatever it gets on unmount).
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [id]);
   return <MovieView key={id} id={id} />;
 }

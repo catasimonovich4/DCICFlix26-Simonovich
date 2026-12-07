@@ -7,7 +7,8 @@ export type MovieRuleName =
   | 'runtime_normalized'
   | 'genres_normalized'
   | 'imdb_normalized'
-  | 'movie_deduplicated';
+  | 'movie_deduplicated'
+  | 'title_from_duplicate';
 
 export type ReviewRuleName =
   | 'review_anonymized'

@@ -9,6 +9,7 @@ const RULES = [
   'genres_normalized',
   'imdb_normalized',
   'movie_deduplicated',
+  'title_from_duplicate',
   'review_anonymized',
   'rating_normalized',
   'rating_out_of_range',

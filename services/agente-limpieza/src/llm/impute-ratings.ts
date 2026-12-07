@@ -78,11 +78,14 @@ export async function imputeRatings(
   audit: AuditLog,
   client: GeminiClient | null,
   batchSize: number,
+  onProgress: (batchesDone: number, batches: number) => Promise<void>,
 ): Promise<{ status: LlmStepStatus; changes: number }> {
   const reviews = db.collection<ReviewDoc>('reviews');
   const pending = await reviews
     .find({ rating: null, comment: { $type: 'string' } }, { projection: { comment: 1 } })
     .toArray() as unknown as PendingReview[];
+  const batches = Math.ceil(pending.length / batchSize);
+  await onProgress(0, batches);
 
   if (!client) {
     logger.warn({ pending: pending.length }, 'LLM_API_KEY not set: skipping rating imputation');
@@ -127,6 +130,7 @@ export async function imputeRatings(
     await bulkWriteInChunks(reviews, operations);
     await audit.flush();
     changes += operations.length;
+    await onProgress(start / batchSize + 1, batches);
     logger.info({ done: Math.min(start + batchSize, pending.length), total: pending.length, requests: client.requests }, 'Rating imputation progress');
   }
   logger.info({ imputed: changes, requests: client.requests }, 'Rating imputation finished');

@@ -211,10 +211,15 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-gemini-3.5-flash-lite}
       LLM_MIN_INTERVAL_MS: ${LLM_MIN_INTERVAL_MS:-4000}
+      # Local model that answers when Gemini cannot (no key, quota, outage); "none" turns it off.
+      LLM_FALLBACK: ${LLM_FALLBACK:-ollama}
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     networks:
       - red_back
       - red_datos
+    # No dependency on ollama: it asks whether the model is there on each fallback.
     depends_on:
       mongo:
         condition: service_healthy
@@ -226,6 +231,42 @@ services:
       start_period: 30s
       start_interval: 2s
     restart: unless-stopped
+
+  # Local LLM, the fallback of asistente-ia. Runs on CPU; red_back gives it the internet access
+  # ollama-pull needs. Nothing waits for it.
+  ollama:
+    image: ollama/ollama:0.40.21
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - red_back
+    mem_limit: 3g
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    restart: unless-stopped
+
+  # Downloads OLLAMA_MODEL into ollama_data in the background and exits; once it is there, a
+  # later start only checks the manifest. No service depends on it finishing.
+  ollama-pull:
+    image: ollama/ollama:0.40.21
+    entrypoint: ["sh", "-c"]
+    command:
+      - '[ "$$LLM_FALLBACK" = none ] && echo "LLM_FALLBACK=none: nothing to pull" && exit 0; exec ollama pull "$$OLLAMA_MODEL"'
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      LLM_FALLBACK: ${LLM_FALLBACK:-ollama}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b}
+    networks:
+      - red_back
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
 
   frontend:
     build: ./services/frontend
@@ -252,3 +293,4 @@ volumes:
   mongo_initdb:
   rabbitmq_data:
   recomendador_data:
+  ollama_data:

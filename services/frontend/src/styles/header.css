@@ -154,14 +154,13 @@
   font-size: 0.75rem;
 }
 
+/* In a portal on <body>; left, width, top/bottom and max-height come from the component. */
 .user-picker__panel {
-  position: absolute;
-  top: calc(100% + 10px);
-  right: 0;
-  z-index: 60;
-  display: grid;
+  position: fixed;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
   gap: 10px;
-  width: min(340px, calc(100vw - 24px));
   padding: 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
@@ -169,17 +168,20 @@
   box-shadow: var(--shadow);
 }
 
-.user-picker--center .user-picker__panel {
-  right: 50%;
-  transform: translateX(50%);
-}
-
 .user-picker__panel ul {
+  flex: 0 1 auto;
+  min-height: 0;
   max-height: 320px;
   margin: 0;
   padding: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   list-style: none;
+}
+
+.user-picker__panel > input,
+.user-picker__panel > .button {
+  flex: none;
 }
 
 .user-picker__panel li.hint {

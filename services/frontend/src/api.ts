@@ -176,19 +176,23 @@ export interface RecommendedMovie {
   reason?: Reason;
 }
 
-/** Error with the gateway's status code and, when present, its user-facing message. */
-class ApiError extends Error {
+/**
+ * Error with the gateway's status code, its user-facing message and its machine-readable cause:
+ * `reason` when the body has one (e.g. `no_api_key`), otherwise its `error` code.
+ */
+export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly reason: string | null = null,
   ) {
     super(message);
   }
 }
 
 async function toApiError(response: Response): Promise<ApiError> {
-  const body = (await response.json().catch(() => null)) as { message?: string } | null;
-  return new ApiError(response.status, body?.message ?? `HTTP ${response.status}`);
+  const body = (await response.json().catch(() => null)) as { message?: string; reason?: string; error?: string } | null;
+  return new ApiError(response.status, body?.message ?? `HTTP ${response.status}`, body?.reason ?? body?.error ?? null);
 }
 
 export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {

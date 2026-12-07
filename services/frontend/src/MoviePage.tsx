@@ -4,7 +4,7 @@ import { postReview, type MovieDetail, type Page, type RecommendedMovie, type Re
 import { Avatar, ImdbRating, MovieCard, MovieRow, Pagination, Poster, Stars } from './components';
 import { useCurrentUser } from './current-user';
 import { genreLabel } from './genres';
-import { LANGUAGE_OPTIONS, useLanguage, useTranslations, type Translations } from './language';
+import { LANGUAGE_OPTIONS, translationFailureMessage, useLanguage, useTranslations, type Translations } from './language';
 import { NOT_READY_HINT, useSystemStatus } from './system-status';
 import { useApi } from './use-api';
 import './styles/movie.css';
@@ -29,7 +29,7 @@ function plotKey(movie: MovieDetail): string | null {
  * Language of this page's synopsis and reviews. It lives here, not in the header, because nothing
  * else is translated; the choice is remembered and applied to the next movie pages.
  */
-function TranslateControl({ status }: { status: Translations['status'] }) {
+function TranslateControl({ translations }: { translations: Translations }) {
   const { lang, setLang } = useLanguage();
   return (
     <div className="translate">
@@ -47,30 +47,46 @@ function TranslateControl({ status }: { status: Translations['status'] }) {
           ))}
         </select>
       </label>
-      <TranslationNotice status={status} />
+      <TranslationNotice translations={translations} />
     </div>
   );
 }
 
-/** "Traduciendo…" while the request is in flight, a discreet notice if it failed. */
-function TranslationNotice({ status }: { status: Translations['status'] }) {
-  if (status === 'loading')
+/** "Traduciendo…" while the request is in flight, a discreet notice with the cause if it failed. */
+function TranslationNotice({ translations }: { translations: Translations }) {
+  if (translations.status === 'loading')
     return (
       <span className="translation-notice translation-notice--loading" role="status">
         Traduciendo…
       </span>
     );
-  if (status === 'error') return <span className="translation-notice">Traducción no disponible en este momento</span>;
+  if (translations.status === 'error')
+    return (
+      <span className="translation-notice" role="status">
+        {translationFailureMessage(translations.reason)}
+      </span>
+    );
   return null;
 }
 
-/** The translation when there is one, with the AI label and a toggle back to the original. */
+/**
+ * The translation when there is one, with the AI label and a toggle back to the original.
+ * The dataset's texts are in English; `lang` lets the browser hyphenate the justified paragraph.
+ */
 function TranslatedText({ original, translated }: { original: string; translated?: string }) {
+  const { lang } = useLanguage();
   const [showOriginal, setShowOriginal] = useState(false);
-  if (translated === undefined) return <p>{original}</p>;
+  if (translated === undefined || !lang)
+    return (
+      <p className="justified" lang="en">
+        {original}
+      </p>
+    );
   return (
     <>
-      <p>{showOriginal ? original : translated}</p>
+      <p className="justified" lang={showOriginal ? 'en' : lang}>
+        {showOriginal ? original : translated}
+      </p>
       <div className="translated">
         {!showOriginal && <span className="tag-ai">✦ Traducido por IA</span>}
         <button type="button" className="link-button" onClick={() => setShowOriginal((value) => !value)}>
@@ -111,7 +127,7 @@ function Hero({ movie, translations }: { movie: MovieDetail; translations: Trans
             </p>
           )}
           <div className="movie-hero__plot">
-            <TranslateControl status={translations.status} />
+            <TranslateControl translations={translations} />
             {key ? (
               <TranslatedText original={movie.fullplot ?? movie.plot ?? ''} translated={translations.texts.get(key)} />
             ) : (
@@ -298,7 +314,7 @@ function Reviews({ page, onPageChange, data, error, translations }: ReviewsProps
           Reseñas de la comunidad
         </h2>
         {data && <span className="hint">{new Intl.NumberFormat('es-AR').format(data.total)}</span>}
-        {data && data.total > 0 && <TranslationNotice status={translations.status} />}
+        {data && data.total > 0 && <TranslationNotice translations={translations} />}
       </div>
       {error && <p className="error">No se pudieron cargar las reseñas.</p>}
       {data?.total === 0 && <p className="row__hint">Todavía nadie reseñó esta película. ¡Sé la primera persona!</p>}

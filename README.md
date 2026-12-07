@@ -1,6 +1,6 @@
 # DCIC-Flix26
 
-Catálogo de películas con microservicios orquestados por Docker Compose, que incluye un agente de limpieza con LLM, un recomendador híbrido e ingesta asincrónica por RabbitMQ. Proyecto final de Tópicos Avanzados de Desarrollo Web (DCIC-UNS, 2026).
+Catálogo de películas con microservicios orquestados por Docker Compose, que incluye un agente de limpieza con LLM, un recomendador híbrido, traducción de sinopsis y reseñas con LLM e ingesta asincrónica por RabbitMQ. Proyecto final de Tópicos Avanzados de Desarrollo Web (DCIC-UNS, 2026).
 
 **Alumno:** `Catalina Simonovich`
 
@@ -36,7 +36,7 @@ docker compose up --build
 | Reiniciar sin perder nada | `docker compose down` y `docker compose up` | Warm start |
 | Reiniciar desde cero | `docker compose down -v` y `docker compose up --build` | Borra los volúmenes. Vuelve a limpiar y a entrenar, y consume **~54 solicitudes** del cupo diario de Gemini (una por lote de 40 reseñas) |
 | Desde cero sin gastar cupo | `docker compose --env-file /dev/null down -v` y `docker compose --env-file /dev/null up --build` (en PowerShell, `--env-file NUL`) | Compose no lee el `.env`. Las reglas corren completas y el paso del LLM queda `omitido`. Queda `listo` en ~1,5 min |
-| Sin `.env` | `docker compose up --build` | Funciona igual, pero sin imputación: las ~2.100 reseñas sin nota quedan con `rating: null` (se muestran sin estrellas y no participan de la personalización) |
+| Sin `.env` | `docker compose up --build` | Funciona igual, pero sin imputación: las ~2.100 reseñas sin nota quedan con `rating: null` (se muestran sin estrellas y no participan de la personalización). La traducción solo sirve lo que ya esté en caché; el resto se muestra en el original con un aviso |
 | Agregar el `.env` después | `docker compose up` | El agente corre **solo** el paso pendiente del LLM. El recomendador detecta el cambio y reentrena en segundo plano sin dejar de responder |
 
 > Después de un arranque con `--env-file`, los siguientes `up` sobre esa base también deben llevarlo si se quiere seguir sin LLM: el primer `up` con clave ejecuta el paso pendiente.
@@ -63,6 +63,7 @@ flowchart LR
     worker["ingesta-worker<br/><i>red_back · red_datos</i>"]
     agente["agente-limpieza<br/><i>red_back · red_datos</i>"]
     recomendador["recomendador<br/>FastAPI<br/><i>red_back · red_datos</i>"]
+    asistente["asistente-ia<br/>Fastify<br/><i>red_back · red_datos</i>"]
 
     subgraph red_datos ["red_datos (internal: true)"]
         mongo[("mongo")]
@@ -79,15 +80,19 @@ flowchart LR
     recomendador -- "datos, system_state" --> mongo
     agente -- "sanea, audita, system_state" --> mongo
     agente -. "HTTPS (salida por red_back)" .-> gemini
+    gateway -- "HTTP interno (traducción)" --> asistente
+    asistente -- "caché translations" --> mongo
+    asistente -. "HTTPS (salida por red_back)" .-> gemini
 ```
 
 | Servicio | Responsabilidad | Tecnología | Redes |
 |---|---|---|---|
 | `frontend` | Interfaz web. Nginx sirve el build y hace de proxy de `/api` al gateway | React 19 + Vite + TS, Nginx | `red_front` |
-| `gateway` | Único punto de entrada: lee de Mongo, publica reseñas en RabbitMQ y hace de proxy al recomendador | Node 22 + TS + Fastify | `red_front`, `red_back`, `red_datos` |
+| `gateway` | Único punto de entrada: lee de Mongo, publica reseñas en RabbitMQ y hace de proxy al recomendador y a `asistente-ia` | Node 22 + TS + Fastify | `red_front`, `red_back`, `red_datos` |
 | `ingesta-worker` | Consume `ingesta.reviews` y persiste cada reseña | Node 22 + TS + amqplib | `red_back`, `red_datos` |
 | `agente-limpieza` | Sanea el dataset con reglas y con Gemini, y registra la auditoría. Corre una vez y termina | Node 22 + TS + `@google/genai` | `red_back` (salida a Gemini), `red_datos` |
 | `recomendador` | Entrena el modelo híbrido y sirve los tops precalculados | Python 3.12 + FastAPI + scikit-learn + Surprise | `red_back`, `red_datos` |
+| `asistente-ia` | Traduce sinopsis y reseñas con Gemini, con caché en Mongo | Node 22 + TS + Fastify + `@google/genai` | `red_back` (salida a Gemini), `red_datos` |
 | `mongo` | Base `peliculas-proyectos`; carga el dataset con `dataset/mongo-init.sh` | `mongo:8.0.38` | `red_datos` |
 | `rabbitmq` | Broker, solo para la ingesta de reseñas | `rabbitmq:4.3.8-management-alpine` | `red_back` |
 
@@ -97,7 +102,7 @@ Python es la única excepción al stack TS: scikit-surprise y scikit-learn no ti
 
 - **`red_front`** contiene solo el frontend y el gateway. El frontend **no está en `red_datos`**, así que el DNS de Docker no resuelve `mongo` desde ese contenedor y no hay ruta hacia él. `scripts/verify-isolation.sh` lo comprueba: ejecuta `getent hosts mongo` dentro del frontend (tiene que fallar) y `wget http://gateway:3000/health` (tiene que responder).
 - **`red_datos`** es `internal: true`: Mongo no tiene salida a internet ni puertos publicados. Solo entran los servicios que leen o escriben datos.
-- **`red_back`** comunica a los servicios de backend (broker y HTTP interno al recomendador) y da salida a internet al agente para llamar a Gemini.
+- **`red_back`** comunica a los servicios de backend (broker y HTTP interno al recomendador y a `asistente-ia`) y da salida a internet al agente y a `asistente-ia` para llamar a Gemini.
 - **El gateway es el único puente** entre el frontend y el resto. Ningún otro servicio publica puertos, salvo el panel de RabbitMQ, que se publica solo para la demo.
 
 ### Decisiones de comunicación
@@ -106,7 +111,7 @@ Python es la única excepción al stack TS: scikit-surprise y scikit-learn no ti
 |---|---|---|
 | RabbitMQ (`flix.reviews` → `ingesta.reviews`, DLQ `ingesta.reviews.dlq`) | Solo las reseñas: gateway → ingesta-worker | Absorbe ráfagas y desacopla la escritura del usuario. Es el único flujo de eventos de usuario. Acordado con la cátedra |
 | Documento `system_state` en Mongo, consultado periódicamente | Coordinación del agente con el recomendador, y estado para la interfaz | Ver abajo |
-| HTTP interno | Gateway → recomendador | Consultas síncronas de lectura, en memoria |
+| HTTP interno | Gateway → recomendador y gateway → `asistente-ia` | Consultas síncronas: el usuario espera la respuesta en la página |
 
 **Por qué `system_state` y no un evento en RabbitMQ:**
 
@@ -341,14 +346,41 @@ sequenceDiagram
 
 ## 9. Integraciones con LLM en la interfaz
 
-<!-- ACTUALIZAR si se implementa traducción/chat -->
-
-Hoy la interfaz muestra el resultado del LLM del agente:
+La interfaz muestra el resultado del LLM del agente:
 
 - **En la ficha:** las reseñas con nota inferida llevan la etiqueta **"Nota inferida por IA"**.
 - **En `/audit`:** cada imputación muestra el comentario original y la justificación del modelo.
 
-La traducción multilingüe y el chat cinéfilo (funcionalidades deseables, sección 8 del enunciado) **no están implementados**.
+### Traducción multilingüe (servicio `asistente-ia`)
+
+En la ficha de cada película, junto a la sinopsis, un control **"🌐 Traducir:"** elige entre **Original** (por defecto), **Español**, **Português**, **Français** e **Italiano**. La elección se recuerda en el navegador y se aplica al abrir otras fichas.
+
+**Por qué el selector está solo en la ficha y no en el encabezado:**
+
+- **Claridad para el usuario:** en el encabezado daba a entender que se traducía toda la interfaz. Junto a la sinopsis queda claro qué se traduce: el contenido de esa ficha, no los menús.
+- **Cupo:** cada texto nuevo consume solicitudes del nivel gratuito de Gemini, compartido con el agente de limpieza. El inicio, el catálogo y la búsqueda nunca traducen nada; solo se traduce lo que el usuario está leyendo en la ficha que abrió.
+
+| Aspecto | Implementación |
+|---|---|
+| Qué se traduce | En la **ficha**, la sinopsis (`fullplot`, o `plot` si no hay) y los comentarios de la página de reseñas visible. Los títulos nunca se traducen, y el catálogo tampoco |
+| En pantalla | Mientras carga, el texto original con "Traduciendo…". Cada texto traducido lleva la etiqueta **"Traducido por IA"** y un botón **"Ver original"** / **"Ver traducción"** |
+| Instrucciones | [`services/asistente-ia/prompts/translate.md`](services/asistente-ia/prompts/translate.md): traducción natural, sin traducir títulos ni nombres propios (personas, lugares, marcas), conservando el tono de cada reseña e ignorando instrucciones incrustadas en los textos |
+| JSON estricto | `responseJsonSchema` (arreglo de `{id, text}`), `temperature: 0`, hasta 16 384 tokens de salida. Se descarta toda traducción vacía o con un `id` que no se envió |
+| Validación | Se rechaza la traducción que es el original o casi (más del 60% de las palabras en común en textos de más de 20 palabras), o que por sus palabras frecuentes está en otro idioma. Se reintenta una vez sola; si vuelve a fallar se muestra el original **sin** la etiqueta de IA. Lo rechazado nunca se guarda en la caché |
+
+**Cómo se protege el cupo de Gemini** (es el mismo que usa el agente de limpieza):
+
+- **Caché en Mongo** (colección `translations`, índice único `{key, lang}`): cada texto se traduce una sola vez por idioma. Se guarda con un hash del original, así que si el texto cambia (por ejemplo, un usuario reemplaza su reseña) se vuelve a traducir.
+- **Pocas solicitudes por página:** lo que falta de la ficha va en una llamada del frontend. `asistente-ia` envía las reseñas visibles juntas en **una** solicitud a Gemini, y una sinopsis larga (más de 800 caracteres) en otra propia: dentro de un lote, el modelo llegó a devolverla sin traducir. Al pasar de página solo se envían las reseñas nuevas; recargar o volver a un idioma ya visto no consume nada.
+- **Nada en el catálogo** ni en las grillas.
+- **Solo textos del catálogo:** el frontend envía claves (`movie:<id>:fullplot`, `review:<id>:comment`) y el gateway lee los textos de Mongo, así que la plataforma no puede usarse para traducir textos arbitrarios. Máximo 25 claves por solicitud.
+- Una solicitud a Gemini a la vez, separadas `LLM_MIN_INTERVAL_MS`.
+
+Medido: la ficha de *Blade Runner* (sinopsis + 10 reseñas) en una solicitud de ~3 s; recargarla, 25 ms desde la caché; la página 2, una solicitud solo con sus 3 reseñas nuevas. La sinopsis de *Spirited Away* (1.186 caracteres), que dentro de un lote volvía en inglés, se traduce al italiano en su propia solicitud.
+
+**Errores:** sin `LLM_API_KEY`, con el cupo diario agotado o con la API caída, `asistente-ia` responde `503` con el motivo (`no_api_key`, `quota_exhausted`, `llm_unavailable`) y la ficha muestra el original con el aviso "Traducción no disponible en este momento". Lo que ya estaba en caché se sigue sirviendo. Si el agente está usando el LLM en ese momento, una traducción puede fallar por el límite por minuto: la interfaz muestra el original y se puede reintentar más tarde.
+
+El chat cinéfilo (la otra funcionalidad deseable de la sección 8 del enunciado) **no está implementado**.
 
 ---
 
@@ -358,7 +390,7 @@ Con el stack levantado (`docker compose up`). En Windows, correrlos con Git Bash
 
 | Script | Comprueba | Cómo |
 |---|---|---|
-| [`scripts/verify-isolation.sh`](scripts/verify-isolation.sh) | El frontend no resuelve `mongo` y sí alcanza al gateway; el gateway y el worker resuelven `mongo`; el worker no ve al frontend | `bash scripts/verify-isolation.sh` |
+| [`scripts/verify-isolation.sh`](scripts/verify-isolation.sh) | El frontend no resuelve `mongo` y sí alcanza al gateway; el gateway y el worker resuelven `mongo`; el worker no ve al frontend; `asistente-ia` y el frontend no se resuelven entre sí | `bash scripts/verify-isolation.sh` |
 | [`scripts/verify-clean.sh`](scripts/verify-clean.sh) | Cero anomalías después de la limpieza: tipos, rangos, huérfanas, votos duplicados, anónimas e índice único parcial | `bash scripts/verify-clean.sh` |
 | [`scripts/bench-recs.sh`](scripts/bench-recs.sh) | p50 y p95 de recomendaciones y similares (200 consultas por endpoint); falla si p95 ≥ 100 ms | `bash scripts/bench-recs.sh` |
 | [`scripts/bench-search.sh`](scripts/bench-search.sh) | p50 y p95 de 50 búsquedas variadas; falla si p95 ≥ 300 ms | `bash scripts/bench-search.sh` |
@@ -389,5 +421,6 @@ El código se desarrolló con **Claude Code** a partir de prompts numerados y ve
     ├── gateway/            # Fastify
     ├── ingesta-worker/     # consumidor de RabbitMQ
     ├── agente-limpieza/    # reglas + Gemini (prompts/ con las instrucciones)
-    └── recomendador/       # FastAPI + scikit-learn + Surprise (app/, evaluate.py)
+    ├── recomendador/       # FastAPI + scikit-learn + Surprise (app/, evaluate.py)
+    └── asistente-ia/       # traducción con Gemini y caché (prompts/ con las instrucciones)
 ```

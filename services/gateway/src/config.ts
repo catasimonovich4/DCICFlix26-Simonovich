@@ -20,5 +20,6 @@ export const config = {
   mongoDb: requireEnv('MONGO_DB'),
   rabbitmqUrl: requireEnv('RABBITMQ_URL'),
   recommenderUrl: requireEnv('RECOMMENDER_URL'),
+  assistantUrl: requireEnv('ASISTENTE_IA_URL'),
   logLevel: process.env.LOG_LEVEL ?? 'info',
 };

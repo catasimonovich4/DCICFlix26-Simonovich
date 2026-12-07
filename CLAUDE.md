@@ -10,10 +10,11 @@ Los docentes clonan el repo y corren `docker compose up --build`. **Nada puede r
 | Servicio | Tipo | Responsabilidad | Redes |
 |---|---|---|---|
 | frontend | propio (React + Vite + TS, servido con Nginx) | UI; Nginx hace de proxy `/api` → gateway | red_front |
-| gateway | propio (Node + TS + Fastify) | Único punto de entrada del frontend. Lee de Mongo, publica interacciones en RabbitMQ, delega recomendaciones y chat | red_front, red_back, red_datos |
+| gateway | propio (Node + TS + Fastify) | Único punto de entrada del frontend. Lee de Mongo, publica interacciones en RabbitMQ, delega recomendaciones y traducción | red_front, red_back, red_datos |
 | ingesta-worker | propio (Node + TS) | Consume `ingesta.reviews` (prefetch 10) y persiste cada reseña con un upsert por `{ movie_id, user_id }` y `createdAt`; ACK manual después de escribir, mensajes inválidos y fallas persistentes de Mongo a la DLQ. Healthcheck HTTP interno, sin puertos publicados | red_back, red_datos |
 | agente-limpieza | propio (Node + TS) | Sanea el dataset (reglas + LLM de Gemini por API externa) y registra la auditoría (`audit_log`, `audit_summary`). Corre una vez y termina; marca su avance en `system_state`. Sin RabbitMQ | red_back (salida a la API de Gemini), red_datos |
 | recomendador | propio (Python + FastAPI) — única excepción al stack TS, por scikit-surprise / scikit-learn | Recomendador híbrido (TF-IDF de contenido + SVD de Surprise + calidad por WR de IMDb). Entrena cuando `system_state` indica la limpieza terminada (consulta periódica), guarda el modelo en el volumen `recomendador_data` y sirve tops precalculados en < 100 ms. Con el sistema `listo` incorpora reseñas nuevas (`createdAt`) y reentrena en segundo plano. Evaluación offline: `evaluate.py` → `docs/evaluacion.md`. Sin RabbitMQ | red_back (HTTP desde el gateway), red_datos |
+| asistente-ia | propio (Node + TS + Fastify) | Traduce sinopsis y reseñas de la ficha con Gemini (`POST /translate`, interno). Caché en la colección `translations` (índice único `{ key, lang }` + hash del original); lo que falta de una página va en una solicitud (más otra por cada texto de más de 800 caracteres). Cada traducción se valida (no puede ser el original ni estar en otro idioma) antes de guardarla; al arrancar se purgan de la caché las que no pasan. Sin clave o con la API caída responde `503` y la UI muestra el original. Sin puertos publicados | red_back (salida a la API de Gemini), red_datos |
 | mongo | imagen oficial | Base de datos `peliculas-proyectos` | red_datos |
 | rabbitmq | imagen oficial (management) | Broker de mensajes, solo para la ingesta de reseñas (gateway → ingesta-worker) | red_back |
 
@@ -30,7 +31,8 @@ Los docentes clonan el repo y corren `docker compose up --build`. **Nada puede r
 - El compose pasa las variables con interpolación y default (`LLM_API_KEY: ${LLM_API_KEY:-}`). **Nunca** `env_file:` obligatorio: el proyecto tiene que levantar sin `.env`.
 - Sin clave, o si la API falla de forma persistente, el agente completa las reglas, marca `cleaning.steps.llm` como `omitido` o `fallido` y termina la limpieza igual. En el próximo arranque con clave corre **solo** el paso pendiente (detalle en `docs/contratos.md`).
 - Respetar el nivel gratuito: una solicitud a la vez, espaciadas `LLM_MIN_INTERVAL_MS`, en lotes de `LLM_BATCH_SIZE` reseñas; ante un 429, esperar el `retryDelay` de la respuesta; si se agota el cupo diario, el paso queda `fallido` sin perder lo ya imputado.
-- Las instrucciones para el modelo van en archivos propios (`services/agente-limpieza/prompts/`), no mezcladas en el código.
+- Las instrucciones para el modelo van en archivos propios (`services/agente-limpieza/prompts/`, `services/asistente-ia/prompts/`), no mezcladas en el código.
+- `asistente-ia` usa la misma clave y el mismo cupo que el agente. Cada ficha traducida a un idioma nuevo cuesta **1 o 2 solicitudes** (2 si la sinopsis es larga), más una por cada traducción rechazada que se reintenta; lo cacheado, 0. En el catálogo no se traduce nada.
 - `CLEANING_FORCE=true` vuelve a correr la limpieza aunque `system_state` diga `terminado` (sirve para probar la idempotencia: sobre datos limpios produce 0 cambios).
 
 ## Convenciones (aplicar en todos los servicios)

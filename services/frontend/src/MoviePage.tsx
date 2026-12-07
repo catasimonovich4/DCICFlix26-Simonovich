@@ -4,6 +4,7 @@ import { postReview, type MovieDetail, type Page, type RecommendedMovie, type Re
 import { MovieCard, MovieRow, Pagination, Poster, Stars } from './components';
 import { useCurrentUser } from './current-user';
 import { NOT_READY_HINT } from './HomePage';
+import { LANGUAGE_OPTIONS, useLanguage, useTranslations, type Translations } from './language';
 import { useSystemStatus } from './system-status';
 import { useApi } from './use-api';
 
@@ -32,7 +33,61 @@ function list(values?: string[]): string {
   return values?.length ? values.join(', ') : '—';
 }
 
-function Details({ movie }: { movie: MovieDetail }) {
+/** Key of the synopsis shown in the movie page, as the gateway's /api/translate expects it. */
+function plotKey(movie: MovieDetail): string | null {
+  if (movie.fullplot) return `movie:${movie._id}:fullplot`;
+  return movie.plot ? `movie:${movie._id}:plot` : null;
+}
+
+/**
+ * Language of this page's synopsis and reviews. It lives here, not in the header, because nothing
+ * else is translated; the choice is remembered and applied to the next movie pages.
+ */
+function TranslateControl() {
+  const { lang, setLang } = useLanguage();
+  return (
+    <label className="translate-control" title="Traduce con IA la sinopsis y las reseñas de esta ficha">
+      <span aria-hidden="true">🌐</span> Traducir:
+      <select
+        value={lang ?? ''}
+        onChange={(event) => setLang(LANGUAGE_OPTIONS.find((option) => (option.value ?? '') === event.target.value)?.value ?? null)}
+      >
+        {LANGUAGE_OPTIONS.map((option) => (
+          <option key={option.label} value={option.value ?? ''}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** "Traduciendo…" while the request is in flight, a discreet notice if it failed. */
+function TranslationNotice({ status }: { status: Translations['status'] }) {
+  if (status === 'loading') return <span className="translation-notice">Traduciendo…</span>;
+  if (status === 'error') return <span className="translation-notice">Traducción no disponible en este momento</span>;
+  return null;
+}
+
+/** The translation when there is one, with the AI label and a toggle back to the original. */
+function TranslatedText({ original, translated }: { original: string; translated?: string }) {
+  const [showOriginal, setShowOriginal] = useState(false);
+  if (translated === undefined) return <p>{original}</p>;
+  return (
+    <>
+      <p>{showOriginal ? original : translated}</p>
+      <div className="translated">
+        {!showOriginal && <span className="tag-ai">Traducido por IA</span>}
+        <button type="button" className="link-button" onClick={() => setShowOriginal((value) => !value)}>
+          {showOriginal ? 'Ver traducción' : 'Ver original'}
+        </button>
+      </div>
+    </>
+  );
+}
+
+function Details({ movie, translations }: { movie: MovieDetail; translations: Translations }) {
+  const key = plotKey(movie);
   return (
     <section className="detail">
       <Poster src={movie.poster} title={movie.title} className="detail__poster" />
@@ -58,7 +113,15 @@ function Details({ movie }: { movie: MovieDetail }) {
             )}
           </p>
         )}
-        <p className="detail__plot">{movie.fullplot ?? movie.plot ?? 'Sin sinopsis.'}</p>
+        <div className="detail__plot">
+          <TranslateControl />
+          {key ? (
+            <TranslatedText original={movie.fullplot ?? movie.plot ?? ''} translated={translations.texts.get(key)} />
+          ) : (
+            <p>Sin sinopsis.</p>
+          )}
+          <TranslationNotice status={translations.status} />
+        </div>
         <dl className="detail__facts">
           <dt>Dirección</dt>
           <dd>
@@ -145,7 +208,7 @@ function RatingForm({ movieId, onSent }: { movieId: string; onSent: () => void }
   );
 }
 
-function ReviewItem({ review }: { review: Review }) {
+function ReviewItem({ review, translated }: { review: Review; translated?: string }) {
   const when = review.date ?? review.createdAt;
   return (
     <li className="review">
@@ -159,27 +222,34 @@ function ReviewItem({ review }: { review: Review }) {
           </span>
         )}
       </div>
-      {review.comment && <p>{review.comment}</p>}
+      {review.comment && <TranslatedText original={review.comment} translated={translated} />}
     </li>
   );
 }
 
-function Reviews({ movieId, reloadKey }: { movieId: string; reloadKey: number }) {
-  const [page, setPage] = useState(1);
-  const { data, error, reload } = useApi<Page<Review>>(
-    `/api/movies/${movieId}/reviews?page=${page}&pageSize=${REVIEWS_PAGE_SIZE}`,
-  );
-  useEffect(() => {
-    if (reloadKey > 0) reload();
-  }, [reloadKey, reload]);
+interface ReviewsProps {
+  page: number;
+  onPageChange: (page: number) => void;
+  data: Page<Review> | null;
+  error: Error | null;
+  translations: Translations;
+}
 
+function Reviews({ page, onPageChange, data, error, translations }: ReviewsProps) {
   return (
     <section className="reviews">
-      <h2>Reseñas de la comunidad {data && <span className="hint">({data.total})</span>}</h2>
+      <h2>
+        Reseñas de la comunidad {data && <span className="hint">({data.total})</span>}{' '}
+        {data && data.total > 0 && <TranslationNotice status={translations.status} />}
+      </h2>
       {error && <p className="error">No se pudieron cargar las reseñas.</p>}
       {data?.total === 0 && <p className="hint">Todavía nadie reseñó esta película.</p>}
-      <ul>{data?.items.map((review) => <ReviewItem key={review._id} review={review} />)}</ul>
-      {data && <Pagination page={page} total={data.total} pageSize={REVIEWS_PAGE_SIZE} onChange={setPage} />}
+      <ul>
+        {data?.items.map((review) => (
+          <ReviewItem key={review._id} review={review} translated={translations.texts.get(`review:${review._id}:comment`)} />
+        ))}
+      </ul>
+      {data && <Pagination page={page} total={data.total} pageSize={REVIEWS_PAGE_SIZE} onChange={onPageChange} />}
     </section>
   );
 }
@@ -204,10 +274,26 @@ function Similar({ movieId }: { movieId: string }) {
   );
 }
 
-/** Remounted per movie (key), so the form, the review pages and the reload counter start fresh. */
+/**
+ * Remounted per movie (key), so the form and the review page start fresh. Owns the review page so
+ * the synopsis and the visible reviews are translated together, in a single request.
+ */
 function MovieView({ id }: { id: string }) {
   const { data: movie, error } = useApi<MovieDetail>(`/api/movies/${encodeURIComponent(id)}`);
-  const [reloadKey, setReloadKey] = useState(0);
+  const [reviewsPage, setReviewsPage] = useState(1);
+  const reviews = useApi<Page<Review>>(
+    `/api/movies/${encodeURIComponent(id)}/reviews?page=${reviewsPage}&pageSize=${REVIEWS_PAGE_SIZE}`,
+  );
+  // Waits for the reviews (or their failure) so the first request already carries them.
+  const reviewsSettled = Boolean(reviews.data || reviews.error);
+  const translationKeys =
+    movie && reviewsSettled
+      ? [
+          plotKey(movie),
+          ...(reviews.data?.items ?? []).filter((review) => review.comment).map((review) => `review:${review._id}:comment`),
+        ].filter((key): key is string => key !== null)
+      : null;
+  const translations = useTranslations(translationKeys);
 
   if (error) {
     return (
@@ -226,9 +312,15 @@ function MovieView({ id }: { id: string }) {
   }
   return (
     <main className="page page--wide">
-      <Details movie={movie} />
-      <RatingForm movieId={movie._id} onSent={() => setReloadKey((key) => key + 1)} />
-      <Reviews movieId={movie._id} reloadKey={reloadKey} />
+      <Details movie={movie} translations={translations} />
+      <RatingForm movieId={movie._id} onSent={reviews.reload} />
+      <Reviews
+        page={reviewsPage}
+        onPageChange={setReviewsPage}
+        data={reviews.data}
+        error={reviews.error}
+        translations={translations}
+      />
       <Similar movieId={movie._id} />
     </main>
   );

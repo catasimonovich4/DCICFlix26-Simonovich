@@ -539,6 +539,55 @@ textarea {
   line-height: 1.6;
 }
 
+.detail__plot p {
+  margin: 0.5rem 0 0;
+}
+
+.translate-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 1rem;
+  font-size: 0.85rem;
+  color: #a0a0ad;
+}
+
+.translate-control select {
+  width: auto;
+  padding: 0.2rem 0.5rem;
+  font-size: 0.85rem;
+}
+
+.translated {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.4rem;
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #a0a0ad;
+  font: inherit;
+  font-size: 0.8rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  color: #e8e8ec;
+}
+
+.translation-notice {
+  display: inline-block;
+  margin-top: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: #a0a0ad;
+}
+
 .detail__facts {
   display: grid;
   grid-template-columns: max-content 1fr;

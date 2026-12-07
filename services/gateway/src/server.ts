@@ -10,6 +10,7 @@ import { recommendationRoutes } from './recommendations.js';
 import { reviewRoutes } from './reviews.js';
 import type { MovieSearch } from './search.js';
 import { readSystemState, UNKNOWN_STATE, type SystemState } from './system-state.js';
+import { translateRoutes } from './translate.js';
 
 interface ServerDeps {
   getDb: () => Db | null;
@@ -48,6 +49,7 @@ export function buildServer(deps: ServerDeps) {
   void app.register(reviewRoutes, { getDb: deps.getDb, getPublisher: deps.getPublisher });
   void app.register(auditRoutes, { getDb: deps.getDb });
   void app.register(recommendationRoutes, { getDb: deps.getDb, recommenderUrl: config.recommenderUrl });
+  void app.register(translateRoutes, { getDb: deps.getDb, assistantUrl: config.assistantUrl });
 
   return app;
 }

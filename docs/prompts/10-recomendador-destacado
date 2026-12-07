@@ -1,0 +1,43 @@
+# Prompt 10 — Destacar el recomendador: diversidad, métricas más allá de la precisión y explicaciones
+
+Leé `CLAUDE.md`, `docs/contratos.md` y `docs/evaluacion.md` antes de empezar. Seguí las reglas de "Flujo de Git" y "Cupo del LLM". Rama: `feat/recomendador-diversidad`, creada desde `develop` actualizado (tiene que incluir `fix/dataset-prep-linux`, `chore/dedup-y-tests` y el rediseño; si falta alguno, frená y avisame). **No uses `down -v`**: el recomendador reentrena solo al cambiar la versión del modelo o con un reinicio, sin tocar la limpieza.
+
+**Contexto:** la evaluación offline mostró que en este dataset sintético la precisión no distingue entre estrategias. Un recomendador real no se juzga solo por precisión, sino también por **cobertura del catálogo, diversidad, novedad y explicabilidad**. El objetivo es mejorar esos aspectos y **medirlos**, para mostrar con datos dónde aporta el híbrido.
+
+## 1. Reordenamiento por diversidad (MMR)
+- Después del puntaje híbrido, reordenar el top de cada usuario con **Maximal Marginal Relevance**: en cada paso elegir el candidato que maximiza `λ·relevancia − (1−λ)·máx_similitud_con_los_ya_elegidos`, usando la similitud de contenido (TF-IDF) que ya existe.
+- `MMR_LAMBDA` configurable, con default ~0,7. Se precalcula al entrenar y al actualizar a un usuario. **La latencia no cambia.**
+- Objetivo visible: que no todos los usuarios reciban las mismas películas muy bien puntuadas (hoy *Band of Brothers* aparece en todos), y que el top de cada usuario no sea, por ejemplo, 5 películas de la misma saga.
+- Aplicar la misma idea a "Películas similares": no más de N películas de la misma saga o director, con N configurable.
+
+## 2. Métricas más allá de la precisión (en `evaluate.py`)
+Agregar, para popularidad, solo SVD, solo contenido, híbrido e **híbrido + MMR**:
+- **Cobertura del catálogo:** porcentaje de películas distintas que aparecen en algún top 10.
+- **Cobertura de películas sin reseñas:** porcentaje de recomendaciones que son películas que nadie reseñó (solo el contenido puede llegar a ellas).
+- **Diversidad intra-lista:** 1 − similitud promedio entre los pares de cada top 10.
+- **Novedad:** promedio de `−log2(popularidad)` de lo recomendado.
+- **Personalización:** 1 − solapamiento promedio entre los tops de pares de usuarios.
+
+Actualizá `docs/evaluacion.md` con una tabla y una conclusión, y la sección de evaluación del README. Contalo con honestidad: la popularidad puede ganar en precisión en este dataset, pero recomienda lo mismo a todos y no cubre el catálogo.
+
+## 3. Explicaciones más ricas en la interfaz
+- El motivo de cada recomendación, además de "Porque te gustó *X*", puede ser:
+  - "Del mismo director que *X*";
+  - "Con *Actor* (también en *X*)";
+  - "Popular entre usuarios con gustos parecidos" (cuando domina el SVD);
+  - "Joya poco vista" (película sin reseñas que llegó por contenido).
+  
+  Elegí la explicación según qué componente aportó más al puntaje y qué atributos comparte con la película de referencia. Se calcula al precalcular, no en la petición.
+- Documentá los tipos de motivo en `docs/contratos.md` (forma del campo `reason`).
+- **Frontend (respetando el diseño actual):** el motivo ya se muestra como un chip en el héroe de `/explorar` ("Porque te gustó *X*", "Popular entre todos") y en las tarjetas de "Recomendadas para vos". Agregá los tipos nuevos con el mismo estilo de chip, textos cortos (que entren en una tarjeta sin cortarse feo) y un tooltip con el detalle. **No cambies** el layout, el carrusel ni los colores.
+
+## 4. Verificación que tenés que hacer y reportarme
+1. Tabla nueva de la evaluación (todas las métricas para las 5 estrategias).
+2. Para 3 usuarios: su top 10 antes y después de MMR, con los motivos.
+3. Personalización: cuántos usuarios tienen *Band of Brothers* en su top 10, antes y después.
+4. Latencia con `bench-recs.sh` (p50 y p95), que no tiene que empeorar de forma significativa.
+5. **Tests:** agregá tests de pytest para MMR (por ejemplo, que con λ=1 el orden no cambia y con λ menor baja la similitud intra-lista), para el límite por saga o director en los similares y para la elección del motivo. `scripts/test-all.sh` en verde.
+6. `docs/evaluacion.md` regenerado con los datos actuales (19.150 películas, después de la deduplicación ajustada), y la sección 7 del README actualizada: tabla de métricas, MMR, tipos de motivo y conclusión.
+7. Capturas del héroe y de la fila "Recomendadas para vos" con los motivos nuevos.
+8. `verify-isolation.sh` y `verify-clean.sh` dan PASS. 0 solicitudes a Gemini.
+9. Push de la rama, lista de commits y descripción sugerida para el PR hacia `develop`.

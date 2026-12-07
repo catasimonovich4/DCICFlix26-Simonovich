@@ -226,10 +226,16 @@ export async function postReview(review: NewReview): Promise<string> {
 
 export type TargetLang = 'es' | 'pt' | 'fr' | 'it';
 
-interface TranslatedText {
+/** Who translated: Gemini, or the local model when Gemini could not answer. */
+export type LlmProvider = 'gemini' | 'ollama';
+
+export interface TranslatedText {
   key: string;
   text: string;
   cached: boolean;
+  provider: LlmProvider;
+  /** The text actually translated, when not the key's own: the local model gets the short `plot` instead of the `fullplot`. */
+  sourceKey?: string;
 }
 
 /** One call for every visible text; keys the model could not translate are left out. */
@@ -267,18 +273,27 @@ export interface ChatReply {
   reply: string;
   movies: ChatMovie[];
   toolsUsed: string[];
+  provider: LlmProvider;
+}
+
+export interface ChatProgress {
+  /** Each tool the assistant starts using. */
+  onTool: (name: string) => void;
+  /** The local model took over: its answers take longer. */
+  onProvider: (provider: LlmProvider) => void;
 }
 
 type ChatEvent =
   | { type: 'tool'; name: string }
+  | { type: 'provider'; provider: LlmProvider }
   | ({ type: 'reply' } & ChatReply)
   | { type: 'error'; reason?: string; message?: string };
 
 /**
- * Sends the conversation and reads the NDJSON answer: `onTool` gets each tool the assistant starts
- * using, the promise resolves with the reply. Errors (also one that arrives mid-stream) are ApiErrors.
+ * Sends the conversation and reads the NDJSON answer: `progress` hears of each tool the assistant
+ * starts using and of a switch to the local model; the promise resolves with the reply. Errors (also one that arrives mid-stream) are ApiErrors.
  */
-export async function postChat(request: ChatRequest, onTool: (name: string) => void, signal?: AbortSignal): Promise<ChatReply> {
+export async function postChat(request: ChatRequest, progress: ChatProgress, signal?: AbortSignal): Promise<ChatReply> {
   const response = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -297,8 +312,10 @@ export async function postChat(request: ChatRequest, onTool: (name: string) => v
       buffer = buffer.slice(newline + 1);
       if (!line) continue;
       const event = JSON.parse(line) as ChatEvent;
-      if (event.type === 'tool') onTool(event.name);
-      else if (event.type === 'reply') return { reply: event.reply, movies: event.movies, toolsUsed: event.toolsUsed };
+      if (event.type === 'tool') progress.onTool(event.name);
+      else if (event.type === 'provider') progress.onProvider(event.provider);
+      else if (event.type === 'reply')
+        return { reply: event.reply, movies: event.movies, toolsUsed: event.toolsUsed, provider: event.provider };
       else throw new ApiError(503, event.message ?? 'El asistente no pudo responder.', event.reason ?? null);
     }
     if (done) throw new ApiError(503, 'La respuesta del asistente se cortó.', 'service_unavailable');

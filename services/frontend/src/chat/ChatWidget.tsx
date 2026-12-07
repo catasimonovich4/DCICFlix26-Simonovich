@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Link, useMatch } from 'react-router';
-import { ApiError, postChat, type ChatMovie, type ChatTurn, type MovieDetail } from '../api';
+import { ApiError, postChat, type ChatMovie, type ChatTurn, type LlmProvider, type MovieDetail } from '../api';
 import { Poster } from '../components';
 import { useCurrentUser } from '../current-user';
 import { Logo } from '../Logo';
@@ -19,7 +19,11 @@ const SMALL_SCREEN = '(max-width: 640px)';
 
 interface Message extends ChatTurn {
   movies?: ChatMovie[];
+  provider?: LlmProvider;
 }
+
+// The local model gathers its context in a moment and then takes a while to write.
+const LOCAL_STATUS = 'El modelo local está escribiendo… puede tardar hasta un minuto';
 
 const TOOL_STATUS: Record<string, string> = {
   search_movies: 'Buscando en el catálogo…',
@@ -35,6 +39,7 @@ const FAILURES: Record<string, string> = {
   quota_exhausted: 'Se agotó el cupo diario del modelo de lenguaje. Probá de nuevo mañana.',
   rate_limited: 'El modelo de lenguaje está recibiendo muchas consultas. Probá de nuevo en un minuto.',
   llm_unavailable: 'El modelo de lenguaje no está disponible en este momento. Probá de nuevo en unos minutos.',
+  local_model_loading: 'El modelo local se está descargando, probá en unos minutos.',
   not_ready: 'El asistente se habilita cuando termina la curación.',
 };
 
@@ -98,6 +103,8 @@ export function ChatWidget() {
   const [text, setText] = useState('');
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The local model answered (or is answering) the last message: shown as a notice under the header.
+  const [usingLocal, setUsingLocal] = useState(() => readStored().at(-1)?.provider === 'ollama');
   // The context chips can be removed; a new user or movie brings its chip back.
   const [hiddenUserId, setHiddenUserId] = useState<string | null>(null);
   const [hiddenMovieId, setHiddenMovieId] = useState<string | null>(null);
@@ -139,6 +146,7 @@ export function ChatWidget() {
     setError(null);
     setStatus('Pensando…');
     controller.current = new AbortController();
+    let local = false;
     try {
       const answer = await postChat(
         {
@@ -146,10 +154,18 @@ export function ChatWidget() {
           ...(contextUser && { userId: contextUser.user_id }),
           ...(contextMovieId && { movieId: contextMovieId }),
         },
-        (tool) => setStatus(TOOL_STATUS[tool] ?? 'Consultando…'),
+        {
+          onTool: (tool) => setStatus(local ? LOCAL_STATUS : (TOOL_STATUS[tool] ?? 'Consultando…')),
+          onProvider: (provider) => {
+            local = provider === 'ollama';
+            setUsingLocal(local);
+            setStatus(LOCAL_STATUS);
+          },
+        },
         controller.current.signal,
       );
-      setMessages([...history, { role: 'assistant', content: answer.reply, movies: answer.movies }]);
+      setUsingLocal(answer.provider === 'ollama');
+      setMessages([...history, { role: 'assistant', content: answer.reply, movies: answer.movies, provider: answer.provider }]);
     } catch (err) {
       if (controller.current.signal.aborted) return;
       // The question goes back to the box so it can be sent again.
@@ -176,6 +192,7 @@ export function ChatWidget() {
   const reset = () => {
     controller.current?.abort();
     setMessages([]);
+    setUsingLocal(false);
     setError(null);
     setStatus(null);
     input.current?.focus();
@@ -236,6 +253,12 @@ export function ChatWidget() {
         </ul>
       )}
 
+      {usingLocal && (
+        <p className="chat-local-notice" role="status">
+          Usando el modelo local: las respuestas pueden ser más lentas y simples.
+        </p>
+      )}
+
       <div className="chat-panel__body" aria-live="polite">
         {disabled && (
           <p className="chat-locked">
@@ -264,6 +287,7 @@ export function ChatWidget() {
               <>
                 <Markdown text={message.content} onMovieClick={closeOnSmallScreen} />
                 {message.movies && message.movies.length > 0 && <MovieCards movies={message.movies} onMovieClick={closeOnSmallScreen} />}
+                {message.provider === 'ollama' && <span className="chat-message__provider">Respuesta del modelo local</span>}
               </>
             )}
           </div>

@@ -439,6 +439,12 @@ select {
   font-size: 0.72rem;
   line-height: 1.3;
   backdrop-filter: blur(6px);
+  /* Two lines at most; the tooltip of a reason has the whole text. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }
 
 .card__badge em {

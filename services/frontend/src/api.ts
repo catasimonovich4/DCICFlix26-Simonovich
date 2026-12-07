@@ -163,7 +163,12 @@ export interface UserSummary {
   reviews: number;
 }
 
-export type Reason = { type: 'porque_te_gusto'; movieId: string; title: string | null } | { type: 'popular' };
+/** Why a movie is recommended; `movieId` and `title` are the liked movie it is explained by (docs/contratos.md). */
+export type Reason =
+  | { type: 'porque_te_gusto' | 'joya_poco_vista'; movieId: string; title: string | null }
+  | { type: 'mismo_director'; movieId: string; title: string | null; director: string }
+  | { type: 'mismo_actor'; movieId: string; title: string | null; actor: string }
+  | { type: 'gustos_parecidos' | 'popular' };
 
 export interface RecommendedMovie {
   movieId: string;

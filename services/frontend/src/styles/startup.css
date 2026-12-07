@@ -1,0 +1,241 @@
+/* Splash (first status request only) and the cold start progress card. */
+.splash {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 20px;
+  background:
+    radial-gradient(circle at 50% 45%, rgb(43 77 160 / 28%), transparent 55%),
+    var(--circuit) center / 220px,
+    var(--bg);
+  transition: opacity 0.4s var(--ease);
+}
+
+.splash--leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.splash__logo {
+  width: 120px;
+}
+
+.splash__name {
+  font-size: 1.4rem;
+  letter-spacing: 0.08em;
+}
+
+.splash__name span {
+  color: var(--accent);
+}
+
+.startup {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 40;
+  width: min(360px, calc(100vw - 32px));
+  padding: 16px 18px;
+  border: 1px solid rgb(76 123 234 / 35%);
+  border-radius: 16px;
+  background:
+    var(--circuit) right -40px top -40px / 200px no-repeat,
+    rgb(23 23 29 / 92%);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(12px);
+  animation: startup-in 0.4s var(--ease);
+}
+
+.startup--ready {
+  border-color: rgb(74 222 128 / 50%);
+  animation: startup-ready 0.6s var(--ease);
+}
+
+.startup__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.startup__logo {
+  flex: none;
+  width: 40px;
+}
+
+.startup__check {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--success);
+  color: #0e0e12;
+  font-size: 1.3rem;
+  font-weight: 700;
+  animation: pop 0.5s var(--ease);
+}
+
+.startup__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.startup__title {
+  font-family: var(--font-brand);
+  font-weight: 400;
+}
+
+.startup__now {
+  color: var(--text-2);
+  font-size: 0.85rem;
+}
+
+.startup__toggle {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.startup__bar {
+  height: 4px;
+  margin: 14px 0 0;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--surface-3);
+}
+
+.startup__bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent-institutional), var(--accent));
+  transition: width 0.6s var(--ease);
+}
+
+.startup--ready .startup__bar span {
+  background: var(--success);
+}
+
+.startup__stages {
+  display: grid;
+  gap: 6px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.startup__stage {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #71717a;
+}
+
+.startup__stage--done {
+  color: var(--text-2);
+}
+
+.startup__stage--active {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.startup__dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 2px solid currentcolor;
+  border-radius: 50%;
+}
+
+.startup__stage--done .startup__dot {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.startup__stage--active .startup__dot {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+  animation: node-pulse 1.6s ease-in-out infinite;
+}
+
+.startup__detail {
+  margin-left: auto;
+  color: var(--accent);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.startup__note {
+  margin: 12px 0 0;
+  color: var(--text-2);
+  font-size: 0.78rem;
+}
+
+.startup--collapsed .startup__note {
+  display: none;
+}
+
+@keyframes startup-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+@keyframes startup-ready {
+  40% {
+    transform: scale(1.03);
+  }
+}
+
+@keyframes pop {
+  from {
+    transform: scale(0.4);
+  }
+  70% {
+    transform: scale(1.15);
+  }
+}
+
+/* Mobile: a compact bar under the header instead of a card over the content. */
+@media (max-width: 640px) {
+  .startup {
+    top: var(--header-h);
+    right: 0;
+    bottom: auto;
+    left: 0;
+    width: auto;
+    padding: 10px 16px;
+    border-width: 0 0 1px;
+    border-radius: 0;
+  }
+
+  .startup__logo,
+  .startup__check {
+    width: 30px;
+    height: 30px;
+  }
+
+  .startup__bar {
+    margin-top: 8px;
+  }
+
+  .startup__note,
+  .startup__stages,
+  .startup__toggle {
+    display: none;
+  }
+}

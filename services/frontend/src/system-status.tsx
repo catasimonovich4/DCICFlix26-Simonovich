@@ -3,11 +3,15 @@ import { fetchStatus, type SystemStatus } from './api';
 
 const POLL_INTERVAL_MS = 3_000;
 
+export const NOT_READY_HINT = 'Disponible cuando el catálogo y las recomendaciones estén listos.';
+
 interface SystemStatusValue {
   status: SystemStatus | null;
   /** The last request to the gateway failed; polling keeps going. */
   error: boolean;
   isReady: boolean;
+  /** The first request settled (answer or failure): the splash screen can go. */
+  settled: boolean;
 }
 
 const SystemStatusContext = createContext<SystemStatusValue | null>(null);
@@ -42,7 +46,7 @@ export function SystemStatusProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ status, error, isReady: status?.phase === 'listo' }),
+    () => ({ status, error, isReady: status?.phase === 'listo', settled: status !== null || error }),
     [status, error],
   );
   return <SystemStatusContext.Provider value={value}>{children}</SystemStatusContext.Provider>;

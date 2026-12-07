@@ -9,6 +9,8 @@ export interface CleaningState {
     rules?: 'pendiente' | 'en_progreso' | 'terminado';
     llm?: 'pendiente' | 'en_progreso' | 'terminado' | 'omitido' | 'fallido';
   };
+  /** Present while a cleaning run is going; current/total count LLM batches (null for the rules). */
+  progress?: { step: string; current: number | null; total: number | null };
 }
 
 export interface RecommenderState {
@@ -21,7 +23,7 @@ export interface RecommenderState {
 export interface SystemStatus {
   mongo: boolean;
   rabbitmq: boolean;
-  counts: { movies: number | null; reviews: number | null };
+  counts: { movies: number | null; reviews: number | null; users: number | null };
   phase: Phase;
   cleaning: CleaningState | null;
   recommender: RecommenderState | null;

@@ -4,7 +4,7 @@ import { postReview, type MovieDetail, type Page, type RecommendedMovie, type Re
 import { MovieCard, MovieRow, Pagination, Poster, Stars } from './components';
 import { useCurrentUser } from './current-user';
 import { NOT_READY_HINT } from './HomePage';
-import { useTranslations, type Translations } from './language';
+import { LANGUAGE_OPTIONS, useLanguage, useTranslations, type Translations } from './language';
 import { useSystemStatus } from './system-status';
 import { useApi } from './use-api';
 
@@ -37,6 +37,29 @@ function list(values?: string[]): string {
 function plotKey(movie: MovieDetail): string | null {
   if (movie.fullplot) return `movie:${movie._id}:fullplot`;
   return movie.plot ? `movie:${movie._id}:plot` : null;
+}
+
+/**
+ * Language of this page's synopsis and reviews. It lives here, not in the header, because nothing
+ * else is translated; the choice is remembered and applied to the next movie pages.
+ */
+function TranslateControl() {
+  const { lang, setLang } = useLanguage();
+  return (
+    <label className="translate-control" title="Traduce con IA la sinopsis y las reseñas de esta ficha">
+      <span aria-hidden="true">🌐</span> Traducir:
+      <select
+        value={lang ?? ''}
+        onChange={(event) => setLang(LANGUAGE_OPTIONS.find((option) => (option.value ?? '') === event.target.value)?.value ?? null)}
+      >
+        {LANGUAGE_OPTIONS.map((option) => (
+          <option key={option.label} value={option.value ?? ''}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
 }
 
 /** "Traduciendo…" while the request is in flight, a discreet notice if it failed. */
@@ -91,6 +114,7 @@ function Details({ movie, translations }: { movie: MovieDetail; translations: Tr
           </p>
         )}
         <div className="detail__plot">
+          <TranslateControl />
           {key ? (
             <TranslatedText original={movie.fullplot ?? movie.plot ?? ''} translated={translations.texts.get(key)} />
           ) : (

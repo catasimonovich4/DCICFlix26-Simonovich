@@ -3,7 +3,7 @@ import { GeminiClient } from './gemini.js';
 import { logger } from './logger.js';
 import { connectMongo, type MongoHandle } from './mongo.js';
 import { buildServer } from './server.js';
-import { ensureIndexes } from './translate.js';
+import { ensureIndexes, purgeUntranslated } from './translate.js';
 
 let mongo: MongoHandle | null = null;
 const client = config.llmApiKey ? new GeminiClient(config.llmApiKey, config.llmModel, config.llmMinIntervalMs) : null;
@@ -26,3 +26,4 @@ await app.listen({ host: '0.0.0.0', port: config.port });
 const handle = await connectMongo(config.mongoUrl, config.mongoDb);
 await ensureIndexes(handle.db);
 mongo = handle;
+purgeUntranslated(handle.db).catch((err: unknown) => logger.warn({ err }, 'Translation cache check failed'));

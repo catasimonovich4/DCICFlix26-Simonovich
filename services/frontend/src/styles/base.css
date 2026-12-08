@@ -780,6 +780,15 @@ select {
     gap: 12px;
   }
 
+  /* On a 128px card the longest reason phrase ("Mismo director que") still takes one line. */
+  .card__badge {
+    left: 6px;
+    right: 6px;
+    bottom: 6px;
+    padding: 4px 6px;
+    font-size: 0.68rem;
+  }
+
   .grid {
     grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
     gap: 20px 12px;

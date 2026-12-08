@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatModel } from '../src/chat/chat.js';
 import { searchesFor } from '../src/chat/local-chat.js';
 import { LlmUnavailableError, QuotaExhaustedError, RateLimitedError, type ModelTurn } from '../src/gemini.js';
-import type { LocalModel, LocalRequest, LocalStatus } from '../src/ollama.js';
+import { OllamaClient, type LocalModel, type LocalRequest, type LocalStatus } from '../src/ollama.js';
 import { buildServer } from '../src/server.js';
 import type { TranslationModel } from '../src/translate.js';
 import { ids, toolDeps } from './fixtures.js';
@@ -120,6 +120,14 @@ describe('chat provider choice', () => {
     expect(response.json()).toMatchObject({ error: 'chat_unavailable', reason });
   });
 
+  it.each(failures)('keeps Gemini\'s reason when the ollama profile is off (%s)', async (reason, error) => {
+    const { local, requests } = fakeLocal('absent');
+    const response = await chatPost(server({ chatModel: error ? failing(error) : null, local }).app, 'Hola');
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toMatchObject({ error: 'chat_unavailable', reason });
+    expect(requests).toHaveLength(0);
+  });
+
   it('adds the open movie and the user\'s history to the local model\'s context', async () => {
     const { local, requests } = fakeLocal('ready', () => 'Te va a gustar.');
     await chatPost(server({ local }).app, '¿Me gustaría esta película?', { userId: 'usr_0003', movieId: ids.matrix });
@@ -184,6 +192,43 @@ describe('translation provider choice', () => {
     const response = await translatePost(server({ gemini: error ? fakeGemini(error) : null, local: null }).app, [review]);
     expect(response.statusCode).toBe(503);
     expect(response.json()).toMatchObject({ error: 'translation_unavailable', reason });
+  });
+
+  it.each(failures)('keeps Gemini\'s reason when the ollama profile is off (%s)', async (reason, error) => {
+    const { local, requests } = fakeLocal('absent');
+    const response = await translatePost(server({ gemini: error ? fakeGemini(error) : null, local }).app, [review]);
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toMatchObject({ error: 'translation_unavailable', reason });
+    expect(requests).toHaveLength(0);
+  });
+});
+
+describe('Ollama client status', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // What fetch (undici) throws when the request does not get through.
+  const fetchFailing = (code: string) =>
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error(code), { code }) });
+    });
+  const status = () => new OllamaClient('http://ollama:11434', 'qwen2.5:1.5b').status();
+
+  it('is absent when the ollama host does not resolve (profile off)', async () => {
+    fetchFailing('ENOTFOUND');
+    expect(await status()).toBe('absent');
+  });
+
+  it('is down when ollama resolves but does not answer', async () => {
+    fetchFailing('ECONNREFUSED');
+    expect(await status()).toBe('down');
+  });
+
+  it('is loading until the model is listed, and ready afterwards', async () => {
+    const tags = (models: { name: string }[]) => vi.stubGlobal('fetch', async () => Response.json({ models }));
+    tags([]);
+    expect(await status()).toBe('loading');
+    tags([{ name: 'qwen2.5:1.5b' }]);
+    expect(await status()).toBe('ready');
   });
 });
 

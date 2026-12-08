@@ -1,5 +1,6 @@
 import { createCatalog } from './catalog.js';
 import { config } from './config.js';
+import { reportFallback } from './fallback.js';
 import { GeminiClient } from './gemini.js';
 import { logger } from './logger.js';
 import { connectMongo, type MongoHandle } from './mongo.js';
@@ -40,6 +41,7 @@ process.once('SIGTERM', (signal) => void shutdown(signal));
 process.once('SIGINT', (signal) => void shutdown(signal));
 
 await app.listen({ host: '0.0.0.0', port: config.port });
+void reportFallback(local);
 
 const handle = await connectMongo(config.mongoUrl, config.mongoDb);
 await ensureIndexes(handle.db);

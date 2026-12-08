@@ -7,8 +7,15 @@ const KEEP_ALIVE = '30m';
 // Room for the chat's context (catalog excerpts, history and the conversation).
 const CONTEXT_TOKENS = 4_096;
 
-/** `ready`: the model is downloaded; `loading`: Ollama answers but ollama-pull has not finished; `down`: no answer. */
-export type LocalStatus = 'ready' | 'loading' | 'down';
+/**
+ * `ready`: the model is downloaded; `loading`: Ollama answers but ollama-pull has not finished;
+ * `down`: no answer; `absent`: the host does not resolve, because the `ollama` Compose profile is off.
+ */
+export type LocalStatus = 'ready' | 'loading' | 'down' | 'absent';
+
+const UNRESOLVED_HOST = new Set(['ENOTFOUND', 'EAI_AGAIN']);
+const unresolvedHost = (err: unknown) =>
+  err instanceof Error && UNRESOLVED_HOST.has((err.cause as { code?: string } | undefined)?.code ?? '');
 
 export interface LocalMessage {
   role: 'system' | 'user' | 'assistant';
@@ -51,8 +58,8 @@ export class OllamaClient implements LocalModel {
       if (!response.ok) return 'down';
       const { models = [] } = (await response.json()) as { models?: { name: string }[] };
       return models.some(({ name }) => withTag(name) === withTag(this.model)) ? 'ready' : 'loading';
-    } catch {
-      return 'down';
+    } catch (err) {
+      return unresolvedHost(err) ? 'absent' : 'down';
     }
   }
 

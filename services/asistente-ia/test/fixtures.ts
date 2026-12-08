@@ -19,14 +19,23 @@ function matches(doc: Doc, filter: Doc): boolean {
   });
 }
 
-/** In-memory stand-in for the few Db methods the chat calls. */
+type Upsert = { updateOne: { filter: Doc; update: { $set: Doc } } };
+
+/** In-memory stand-in for the few Db methods the chat and the translation cache call. */
 export function fakeDb(collections: Record<string, Doc[]>): Db {
   return {
     collection: (name: string) => {
-      const docs = collections[name] ?? [];
+      const docs = (collections[name] ??= []);
       return {
         find: (filter: Doc = {}) => ({ toArray: async () => docs.filter((doc) => matches(doc, filter)) }),
         findOne: async (filter: Doc = {}) => docs.find((doc) => matches(doc, filter)) ?? null,
+        bulkWrite: async (operations: Upsert[]) => {
+          for (const { updateOne } of operations) {
+            const existing = docs.find((doc) => matches(doc, updateOne.filter));
+            if (existing) Object.assign(existing, updateOne.update.$set);
+            else docs.push({ ...updateOne.filter, ...updateOne.update.$set });
+          }
+        },
       };
     },
   } as unknown as Db;

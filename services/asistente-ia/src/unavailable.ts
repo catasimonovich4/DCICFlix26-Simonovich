@@ -1,7 +1,13 @@
 import { LlmUnavailableError, QuotaExhaustedError, RateLimitedError } from './gemini.js';
 import { logger } from './logger.js';
 
-export type UnavailableReason = 'no_api_key' | 'quota_exhausted' | 'rate_limited' | 'llm_unavailable' | 'mongo_unavailable';
+export type UnavailableReason =
+  | 'no_api_key'
+  | 'quota_exhausted'
+  | 'rate_limited'
+  | 'llm_unavailable'
+  | 'mongo_unavailable'
+  | 'local_model_loading';
 
 /** Why /translate or /chat cannot answer; the server turns it into a 503 with `reason`. */
 export class UnavailableError extends Error {

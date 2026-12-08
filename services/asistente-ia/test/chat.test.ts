@@ -1,7 +1,7 @@
 import type { FunctionCall } from '@google/genai';
 import { describe, expect, it } from 'vitest';
 import { chat, MAX_TOOL_ROUNDS, resolveLinks, type ChatModel, type ChatRequest } from '../src/chat/chat.js';
-import { LlmUnavailableError, QuotaExhaustedError, RateLimitedError, type ModelTurn, type ToolRequest } from '../src/gemini.js';
+import { DEADLINE_MS, LlmUnavailableError, QuotaExhaustedError, RateLimitedError, type ModelTurn, type ToolRequest } from '../src/gemini.js';
 import { UnavailableError } from '../src/unavailable.js';
 import { ids, testDb, toolDeps } from './fixtures.js';
 
@@ -30,7 +30,7 @@ const ask = (content: string): ChatRequest => ({ messages: [{ role: 'user', cont
 
 async function run(model: ChatModel, request = ask('Recomendame algo'), deps = toolDeps()) {
   const tools: string[] = [];
-  const result = await chat({ ...deps, model }, request, (name) => tools.push(name));
+  const result = await chat({ ...deps, model }, request, (name) => tools.push(name), Date.now() + DEADLINE_MS);
   return { result, tools };
 }
 
@@ -51,6 +51,7 @@ describe('chat loop', () => {
       reply: `Te recomiendo [[movie:${ids.monkeys}|Twelve Monkeys]], con un final que da vuelta todo.`,
       movies: [{ id: ids.monkeys, title: 'Twelve Monkeys', year: 1995, poster: 'https://img/Twelve Monkeys.jpg' }],
       toolsUsed: ['search_movies'],
+      provider: 'gemini',
     });
   });
 

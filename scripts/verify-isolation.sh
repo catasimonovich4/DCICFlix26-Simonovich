@@ -65,6 +65,41 @@ else
   pass "frontend NO resuelve el host 'asistente-ia'"
 fi
 
+# ollama (the optional local fallback, Compose profile "ollama") needs internet to download its
+# model: red_back only, never red_datos. With the profile off it must not exist at all.
+if [ -n "$(docker compose --profile ollama ps --status running --quiet ollama)" ]; then
+  if docker compose exec -T frontend getent hosts ollama >/dev/null 2>&1; then
+    fail "frontend resuelve el host 'ollama' (debería estar aislado)"
+  else
+    pass "frontend NO resuelve el host 'ollama'"
+  fi
+
+  networks=$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$(docker compose --profile ollama ps --quiet ollama)")
+  if echo "$networks" | grep -q 'red_datos'; then
+    fail "ollama está en red_datos (redes: ${networks% })"
+  else
+    pass "ollama NO está en red_datos (redes: ${networks% })"
+  fi
+
+  if docker compose exec -T asistente-ia getent hosts ollama >/dev/null 2>&1; then
+    pass "asistente-ia resuelve el host 'ollama'"
+  else
+    fail "asistente-ia no resuelve el host 'ollama'"
+  fi
+else
+  if [ -n "$(docker compose --profile ollama ps --all --quiet ollama)" ]; then
+    fail "el contenedor de ollama existe pero no está corriendo"
+  else
+    pass "perfil 'ollama' desactivado: el contenedor de ollama no existe"
+  fi
+
+  if docker compose exec -T asistente-ia getent hosts ollama >/dev/null 2>&1; then
+    fail "asistente-ia resuelve el host 'ollama' con el perfil desactivado"
+  else
+    pass "asistente-ia NO resuelve el host 'ollama' (sin respaldo local)"
+  fi
+fi
+
 echo
 if [ "$failures" -eq 0 ]; then
   echo "Resultado: todas las verificaciones pasaron."

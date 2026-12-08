@@ -356,3 +356,20 @@
     animation: none;
   }
 }
+
+/* The local model answers while Gemini is unavailable. */
+.chat-local-notice {
+  margin: 0;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--border);
+  background: rgb(245 184 61 / 8%);
+  color: #f8d48a;
+  font-size: 0.78rem;
+}
+
+.chat-message__provider {
+  display: block;
+  margin-top: 6px;
+  color: var(--text-2);
+  font-size: 0.72rem;
+}

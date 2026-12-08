@@ -1,0 +1,53 @@
+# Prompt 14 — Modelo local con Ollama como respaldo del LLM
+
+Leé `CLAUDE.md` y `docs/contratos.md` antes de empezar. Seguí las reglas de "Flujo de Git" y "Cupo del LLM". Rama: `feat/ollama-respaldo`, creada desde `develop` actualizado (con el chat del prompt 13 ya mergeado; si no está, frená y avisame). **No uses `down -v` en el stack de trabajo.** Máximo 6 solicitudes a Gemini.
+
+**Objetivo:** integrar las dos formas de usar un LLM vistas en clase. **API externa (Gemini) como proveedor principal**, por calidad y velocidad, y **modelo local (Ollama) como respaldo**, para que la traducción y el chat sigan funcionando sin clave, con el cupo agotado o con la API caída. **Nunca puede afectar el arranque** ni la regla de "un solo comando".
+
+## 1. Infraestructura
+- Servicio `ollama` con la imagen oficial `ollama/ollama` y **versión fija**, en `red_back` (necesita salida a internet para bajar el modelo). Sin puertos publicados. Volumen `ollama_data` para no volver a bajar el modelo. Healthcheck. **Límite de memoria** razonable (`mem_limit`).
+- Servicio `ollama-pull` de una sola vez (`restart: "no"`): espera a que `ollama` esté sano y descarga el modelo. **Ningún servicio depende de que termine**: la descarga corre en segundo plano y no frena el cold start ni el warm start. En el warm start, el modelo ya está en el volumen y no se descarga de nuevo.
+- **Modelo:** uno chico, multilingüe y con buen español, de **no más de ~2 GB**, por ejemplo de la familia Qwen 2.5 / Gemma / Llama 3.2 en tamaños de 1 a 3 mil millones de parámetros. **Verificá en la biblioteca de Ollama que el tag exista**, justificá la elección (tamaño, idiomas, velocidad en CPU) y dejalo configurable con `OLLAMA_MODEL`.
+- `LLM_FALLBACK=ollama` por defecto, configurable a `none` para desactivarlo. Documentá en el README cuánto descarga el primer arranque y cómo desactivarlo.
+
+## 2. Proveedores en `asistente-ia`
+- Abstracción mínima con dos implementaciones, `gemini` y `ollama`, sin sobre-ingeniería.
+- **Cuándo se usa el respaldo:** cuando Gemini falla con `no_api_key`, `quota_exhausted`, `rate_limited` o `llm_unavailable`, y Ollama está sano **y** el modelo ya está descargado (consultá `/api/tags`). Si el modelo todavía no está, responder el `503` de siempre con el motivo `local_model_loading` y el mensaje "El modelo local se está descargando, probá en unos minutos".
+- **Traducción con Ollama:**
+  - solo textos cortos: `plot` en lugar de `fullplot` y las reseñas de la página;
+  - un texto por solicitud, con un timeout razonable;
+  - se aplica la misma validación (no igual al original, idioma correcto);
+  - en la caché se guarda con `provider: "ollama"`. Cuando Gemini vuelva, esas traducciones se pueden reemplazar por las de Gemini. Definí y documentá la política.
+- **Chat con Ollama:** un modelo chico no maneja bien varias rondas de herramientas, así que el respaldo usa **RAG simple**:
+  - `asistente-ia` busca en el catálogo con el mensaje del usuario (la herramienta `search_movies` reutilizada), más el historial del usuario y la película en contexto si existen;
+  - pasa ese contexto al modelo en una sola llamada;
+  - se mantienen el formato `[[movie:id|…]]` y su validación.
+- **En la interfaz:**
+  - etiqueta **"Traducido por IA local"** o **"Respuesta del modelo local"** cuando responde Ollama;
+  - en el chat, un aviso sutil del tipo "Usando el modelo local: las respuestas pueden ser más lentas y simples";
+  - estados de espera claros, porque el modelo local es más lento.
+- **El agente de limpieza NO usa Ollama:** imputar ~2.100 reseñas en CPU llevaría demasiado. Explicalo en el README.
+
+## 3. Documentación
+- README:
+  - diagrama Mermaid con `ollama` y `ollama-pull`, y la tabla de servicios;
+  - una sección "Dos formas de integrar un LLM": cuándo conviene cada una (calidad, latencia, costo, privacidad, dependencia externa) y por qué se eligió esta combinación;
+  - sección 5: actualizar el párrafo "Por qué una API externa y no un modelo local", que ahora es "por qué el agente usa la API y el asistente tiene respaldo local".
+- Contratos y `CLAUDE.md` actualizados.
+- `verify-isolation.sh`: `frontend` no resuelve `ollama`, y `ollama` no está en `red_datos`.
+
+## 4. Tests
+Vitest para la elección de proveedor (cada motivo de falla → respaldo; modelo no descargado → `local_model_loading`; `LLM_FALLBACK=none` → sin respaldo), con los dos clientes mockeados. `test-all.sh` en verde.
+
+## 5. Verificación que tenés que hacer y reportarme
+1. **Arranque:** el warm start sigue llegando a `listo` en un tiempo similar (~20 s) mientras `ollama-pull` descarga en segundo plano. Reportá cuánto tardó la descarga y cuánto pesa el modelo.
+2. **Con Gemini disponible:** la traducción y el chat siguen usando Gemini (1 o 2 solicitudes).
+3. **Respaldo:** recreá **solo** `asistente-ia` sin la clave.
+   - Traducción de una ficha al español con Ollama: tiempo y calidad (mostrá un fragmento).
+   - Dos mensajes de chat con Ollama: tiempos y respuestas resumidas.
+   - Al terminar, **recreá `asistente-ia` con la clave** y confirmalo en los logs.
+4. **Modelo no descargado** (simulá borrándolo o con otro tag): `local_model_loading` y el mensaje correcto en la interfaz.
+5. `LLM_FALLBACK=none`: vuelve al comportamiento anterior.
+6. Uso de memoria de `ollama` en reposo y durante una inferencia.
+7. `test-all.sh`, `verify-isolation.sh` y `verify-clean.sh` en verde. Cantidad de solicitudes a Gemini.
+8. Push de la rama, lista de commits y descripción sugerida para el PR hacia `develop`.

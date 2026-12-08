@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ApiError, postTranslate, type TargetLang } from './api';
+import { ApiError, postTranslate, type TargetLang, type TranslatedText } from './api';
 
 const STORAGE_KEY = 'dcic-flix.lang';
 
@@ -61,7 +61,7 @@ export type TranslationStatus = 'off' | 'loading' | 'ready' | 'error';
 
 export interface Translations {
   status: TranslationStatus;
-  texts: ReadonlyMap<string, string>;
+  texts: ReadonlyMap<string, TranslatedText>;
   /** Why the translation failed, as the gateway reports it (`no_api_key`, `quota_exhausted`…). */
   reason?: string | null;
 }
@@ -70,13 +70,14 @@ const FAILURE_MESSAGES: Record<string, string> = {
   no_api_key: 'Traducción no disponible: falta configurar la clave del LLM',
   quota_exhausted: 'Se alcanzó el límite diario de traducciones, probá más tarde',
   rate_limited: 'Demasiadas traducciones seguidas, probá de nuevo en un minuto',
+  local_model_loading: 'El modelo local se está descargando, probá en unos minutos',
 };
 
 export function translationFailureMessage(reason: string | null | undefined): string {
   return (reason && FAILURE_MESSAGES[reason]) ?? 'Traducción no disponible en este momento';
 }
 
-const NO_TEXTS: ReadonlyMap<string, string> = new Map();
+const NO_TEXTS: ReadonlyMap<string, TranslatedText> = new Map();
 
 /**
  * Translates `keys` (null = not ready to ask yet) into the chosen language with one request per
@@ -97,7 +98,7 @@ export function useTranslations(keys: string[] | null): Translations {
     const controller = new AbortController();
     setState({ status: 'loading', texts: NO_TEXTS });
     postTranslate(target, list.split(','), controller.signal)
-      .then((items) => setState({ status: 'ready', texts: new Map(items.map(({ key, text }) => [key, text])) }))
+      .then((items) => setState({ status: 'ready', texts: new Map(items.map((item) => [item.key, item])) }))
       .catch((err: unknown) => {
         if (!controller.signal.aborted)
           setState({ status: 'error', texts: NO_TEXTS, reason: err instanceof ApiError ? err.reason : null });

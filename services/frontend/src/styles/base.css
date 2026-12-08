@@ -814,3 +814,10 @@ select {
   background-clip: text;
   color: transparent;
 }
+
+/* Made by the local model (Gemini was unavailable): amber instead of the accent blue. */
+.tag-ai--local {
+  background: rgb(245 184 61 / 12%);
+  border-color: rgb(245 184 61 / 40%);
+  color: #f8d48a;
+}

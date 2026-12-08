@@ -2,11 +2,12 @@ import type { CatalogIndex } from 'catalog-search';
 import Fastify, { type FastifyReply } from 'fastify';
 import type { Db } from 'mongodb';
 import type { ChatMovie } from './catalog.js';
-import { chat, type ChatModel, type ChatRequest } from './chat/chat.js';
-import type { GeminiClient } from './gemini.js';
+import { answerChat, type ChatEvents } from './chat/answer.js';
+import type { ChatModel, ChatReply, ChatRequest } from './chat/chat.js';
 import { logger } from './logger.js';
+import type { LocalModel } from './ollama.js';
 import type { Recommender } from './recommender.js';
-import { LANGUAGES, translate, type Lang, type SourceItem } from './translate.js';
+import { LANGUAGES, translate, type Lang, type SourceItem, type TranslationModel } from './translate.js';
 import { UnavailableError } from './unavailable.js';
 
 const MAX_ITEMS = 25;
@@ -18,9 +19,11 @@ const MAX_MESSAGE = 1_000;
 
 interface ServerDeps {
   getDb: () => Db | null;
-  client: GeminiClient | null;
-  /** The same client in production; a fake in the tests. */
+  /** Gemini (the same client for both, null without LLM_API_KEY); fakes in the tests. */
+  client: TranslationModel | null;
   chatModel: ChatModel | null;
+  /** Ollama, the fallback; null with LLM_FALLBACK=none. */
+  local: LocalModel | null;
   catalog: CatalogIndex<ChatMovie>;
   recommender: Recommender;
   model: string;
@@ -77,10 +80,11 @@ const unavailableBody = (error: string, err: UnavailableError) => ({ error, reas
 
 /**
  * Streams the chat as NDJSON once there is something to say: a `tool` line as each tool starts,
- * then the `reply` line. A failure before the first line is a plain 503 (like /translate); after
- * it, the status is already sent, so it comes as an `error` line.
+ * a `provider` line if the local model takes over, then the `reply` line. A failure before the
+ * first line is a plain 503 (like /translate); after it, the status is already sent, so it comes
+ * as an `error` line.
  */
-async function streamChat(reply: FastifyReply, run: (onTool: (name: string) => void) => ReturnType<typeof chat>) {
+async function streamChat(reply: FastifyReply, run: (events: ChatEvents) => Promise<ChatReply>) {
   let streaming = false;
   const write = (line: object) => {
     if (!streaming) {
@@ -91,7 +95,10 @@ async function streamChat(reply: FastifyReply, run: (onTool: (name: string) => v
     reply.raw.write(`${JSON.stringify(line)}\n`);
   };
   try {
-    const result = await run((name) => write({ type: 'tool', name }));
+    const result = await run({
+      onTool: (name) => write({ type: 'tool', name }),
+      onProvider: (provider) => write({ type: 'provider', provider }),
+    });
     write({ type: 'reply', ...result });
     reply.raw.end();
   } catch (err) {
@@ -105,7 +112,7 @@ async function streamChat(reply: FastifyReply, run: (onTool: (name: string) => v
   return reply;
 }
 
-export function buildServer({ getDb, client, chatModel, catalog, recommender, model }: ServerDeps) {
+export function buildServer({ getDb, client, chatModel, local, catalog, recommender, model }: ServerDeps) {
   const app = Fastify({ loggerInstance: logger });
 
   // Polled by the Docker healthcheck: keep it out of the info-level request log.
@@ -116,7 +123,7 @@ export function buildServer({ getDb, client, chatModel, catalog, recommender, mo
     { schema: { body: translateBody } },
     async (request, reply) => {
       try {
-        return { items: await translate(getDb(), client, model, request.body.lang, request.body.items) };
+        return { items: await translate({ db: getDb(), client, model, local }, request.body.lang, request.body.items) };
       } catch (err) {
         if (!(err instanceof UnavailableError)) throw err;
         return reply.code(503).send(unavailableBody('translation_unavailable', err));
@@ -125,16 +132,12 @@ export function buildServer({ getDb, client, chatModel, catalog, recommender, mo
   );
 
   app.post<{ Body: ChatRequest }>('/chat', { schema: { body: chatBody } }, async (request, reply) => {
-    if (!chatModel) {
-      const err = new UnavailableError('no_api_key', 'El asistente no está configurado (falta LLM_API_KEY).');
-      return reply.code(503).send(unavailableBody('chat_unavailable', err));
-    }
     const db = getDb();
     if (!db) {
       const err = new UnavailableError('mongo_unavailable', 'El catálogo todavía no está disponible.');
       return reply.code(503).send(unavailableBody('chat_unavailable', err));
     }
-    return streamChat(reply, (onTool) => chat({ db, catalog, recommender, model: chatModel }, request.body, onTool));
+    return streamChat(reply, (events) => answerChat({ db, catalog, recommender, model: chatModel, local }, request.body, events));
   });
 
   return app;

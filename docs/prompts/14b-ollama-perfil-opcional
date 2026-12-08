@@ -1,0 +1,22 @@
+# Prompt 14b — Ollama opcional con perfil de Compose
+
+Leé `CLAUDE.md` y `docs/contratos.md`. Seguí las reglas de "Flujo de Git" y "Cupo del LLM".
+
+**Contexto:** esta es una sesión nueva. En una sesión anterior se implementó el respaldo con Ollama (prompt 14) en la rama `feat/ollama-respaldo`, ya pusheada y todavía sin mergear. Primero hacé `git status`, `git checkout feat/ollama-respaldo` y `git pull`, y revisá el último commit para ubicarte. Si hay cambios sin commitear que no reconocés, frená y avisame.
+
+**Problema:** la imagen oficial `ollama/ollama` pesa ~3,5 GB, y Compose descarga todas las imágenes antes de arrancar. Con Ollama activo por defecto, el primer `docker compose up` de los docentes espera esa descarga.
+
+**Decisión:** Ollama pasa a ser **opcional mediante un perfil de Compose**, desactivado por defecto. El objetivo es mostrar que está integrado y configurado, y que funciona como respaldo si Gemini deja de responder, sin penalizar el arranque normal.
+
+1. Poné `profiles: ["ollama"]` en `ollama` y `ollama-pull`. Ningún servicio puede depender de ellos.
+2. `asistente-ia` tiene que funcionar igual si `ollama` no existe (el DNS no lo resuelve): se trata como respaldo no disponible, con un solo aviso en el log al arrancar, y los 503 conservan el motivo original (`no_api_key`, `quota_exhausted`, `rate_limited`, `llm_unavailable`), no `local_model_loading`.
+3. En `.env.example`, agregá `# COMPOSE_PROFILES=ollama` comentado, explicando qué activa y cuánto descarga (imagen ~3,5 GB + modelo ~1 GB, en segundo plano).
+4. README: Ollama como **opcional**. Cómo activarlo (la línea en el `.env` o `docker compose --profile ollama up`), qué descarga y por qué viene desactivado. En el diagrama Mermaid, marcalo como opcional. En `CLAUDE.md`, la tabla de servicios.
+5. Tests de `asistente-ia` para el caso "ollama inexistente".
+6. **Verificación**, sin `down -v` en el stack de trabajo y con un **máximo de 2 solicitudes a Gemini**:
+   - sin el perfil: warm start en ~20 s, `ollama` no se crea y la traducción sigue con Gemini;
+   - sin el perfil y sin la clave (recreá solo `asistente-ia` con `--env-file` vacío): 503 con el motivo correcto;
+   - con `COMPOSE_PROFILES=ollama`: se levanta y una traducción corta funciona con el respaldo;
+   - al terminar, `asistente-ia` recreado **con** la clave, confirmado en el log, y el stack sin el perfil;
+   - `test-all.sh`, `verify-isolation.sh` y `verify-clean.sh` en verde.
+7. Commit en `feat/ollama-respaldo`, push y descripción del PR hacia `develop` actualizada. Reportá las solicitudes a Gemini usadas.

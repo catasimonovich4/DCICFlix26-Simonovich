@@ -14,7 +14,7 @@ pass() { printf '\033[32m[PASS]\033[0m %s\n' "$1"; }
 fail() { printf '\033[31m[FAIL]\033[0m %s\n' "$1"; failures=$((failures + 1)); }
 
 # A stopped container would make the "must not resolve" check pass for the wrong reason.
-for service in frontend gateway ingesta-worker asistente-ia ollama; do
+for service in frontend gateway ingesta-worker asistente-ia; do
   if [ -z "$(docker compose ps --status running --quiet "$service")" ]; then
     printf '\033[31m[ERROR]\033[0m el servicio "%s" no está corriendo; ejecutá `docker compose up` primero.\n' "$service"
     exit 2
@@ -65,24 +65,39 @@ else
   pass "frontend NO resuelve el host 'asistente-ia'"
 fi
 
-# ollama (the local fallback) needs internet to download its model: red_back only, never red_datos.
-if docker compose exec -T frontend getent hosts ollama >/dev/null 2>&1; then
-  fail "frontend resuelve el host 'ollama' (debería estar aislado)"
-else
-  pass "frontend NO resuelve el host 'ollama'"
-fi
+# ollama (the optional local fallback, Compose profile "ollama") needs internet to download its
+# model: red_back only, never red_datos. With the profile off it must not exist at all.
+if [ -n "$(docker compose ps --status running --quiet ollama)" ]; then
+  if docker compose exec -T frontend getent hosts ollama >/dev/null 2>&1; then
+    fail "frontend resuelve el host 'ollama' (debería estar aislado)"
+  else
+    pass "frontend NO resuelve el host 'ollama'"
+  fi
 
-networks=$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$(docker compose ps --quiet ollama)")
-if echo "$networks" | grep -q 'red_datos'; then
-  fail "ollama está en red_datos (redes: ${networks% })"
-else
-  pass "ollama NO está en red_datos (redes: ${networks% })"
-fi
+  networks=$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$(docker compose ps --quiet ollama)")
+  if echo "$networks" | grep -q 'red_datos'; then
+    fail "ollama está en red_datos (redes: ${networks% })"
+  else
+    pass "ollama NO está en red_datos (redes: ${networks% })"
+  fi
 
-if docker compose exec -T asistente-ia getent hosts ollama >/dev/null 2>&1; then
-  pass "asistente-ia resuelve el host 'ollama'"
+  if docker compose exec -T asistente-ia getent hosts ollama >/dev/null 2>&1; then
+    pass "asistente-ia resuelve el host 'ollama'"
+  else
+    fail "asistente-ia no resuelve el host 'ollama'"
+  fi
 else
-  fail "asistente-ia no resuelve el host 'ollama'"
+  if [ -n "$(docker compose ps --all --quiet ollama)" ]; then
+    fail "el contenedor de ollama existe pero no está corriendo"
+  else
+    pass "perfil 'ollama' desactivado: el contenedor de ollama no existe"
+  fi
+
+  if docker compose exec -T asistente-ia getent hosts ollama >/dev/null 2>&1; then
+    fail "asistente-ia resuelve el host 'ollama' con el perfil desactivado"
+  else
+    pass "asistente-ia NO resuelve el host 'ollama' (sin respaldo local)"
+  fi
 fi
 
 echo

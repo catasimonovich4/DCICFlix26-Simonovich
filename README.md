@@ -381,7 +381,7 @@ Con un tercio del catálogo sin una sola reseña, el filtrado colaborativo no al
 
 | Héroe con el motivo | Fila "Recomendadas para vos" |
 |---|---|
-| ![Héroe de The Incredibles con el motivo "Con Holly Hunter (también en Broadcast News)"](docs/capturas/motivos-heroe.jpg) | ![Tarjetas con motivos de actor, director, "Porque te gustó" y "Popular entre todos"](docs/capturas/motivos-recomendadas.jpg) |
+| ![Héroe de The Incredibles con el motivo "Con Holly Hunter (también en Broadcast News)"](docs/capturas/motivos-heroe.jpg) | ![Tarjetas con motivos cortos: "Mismo director que", "Con" y "Porque te gustó", con el título largo truncado](docs/capturas/motivos-recomendadas.jpg) |
 
 ### Baja latencia
 

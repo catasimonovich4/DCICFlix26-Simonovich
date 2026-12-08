@@ -1,3 +1,4 @@
+import { lookup } from 'node:dns/promises';
 import { LlmUnavailableError } from './gemini.js';
 import { logger } from './logger.js';
 
@@ -13,9 +14,12 @@ const CONTEXT_TOKENS = 4_096;
  */
 export type LocalStatus = 'ready' | 'loading' | 'down' | 'absent';
 
+// Docker's DNS takes ~5 s to say that a service name does not exist, longer than STATUS_TIMEOUT_MS:
+// the host is resolved apart from the status request, and after the first time in the background.
+const HOST_RECHECK_MS = 30_000;
 const UNRESOLVED_HOST = new Set(['ENOTFOUND', 'EAI_AGAIN']);
-const unresolvedHost = (err: unknown) =>
-  err instanceof Error && UNRESOLVED_HOST.has((err.cause as { code?: string } | undefined)?.code ?? '');
+
+export type LookupHost = (hostname: string) => Promise<unknown>;
 
 export interface LocalMessage {
   role: 'system' | 'user' | 'assistant';
@@ -46,21 +50,49 @@ const withTag = (name: string) => (name.includes(':') ? name : `${name}:latest`)
  */
 export class OllamaClient implements LocalModel {
   private queue: Promise<unknown> = Promise.resolve();
+  private absent = false;
+  private hostCheckedAt: number | null = null;
+  private hostCheck: Promise<void> | null = null;
 
   constructor(
     private readonly baseUrl: string,
     readonly model: string,
+    private readonly lookupHost: LookupHost = (hostname) => lookup(hostname),
   ) {}
 
+  /**
+   * The first call waits for the host to resolve (at startup, reportFallback); later ones use the
+   * last answer and refresh it in the background, so turning the profile on later is noticed.
+   */
   async status(): Promise<LocalStatus> {
+    if (this.hostCheckedAt === null) await this.checkHost();
+    else if (Date.now() - this.hostCheckedAt > HOST_RECHECK_MS) void this.checkHost();
+    if (this.absent) return 'absent';
     try {
       const response = await fetch(`${this.baseUrl}/api/tags`, { signal: AbortSignal.timeout(STATUS_TIMEOUT_MS) });
       if (!response.ok) return 'down';
       const { models = [] } = (await response.json()) as { models?: { name: string }[] };
       return models.some(({ name }) => withTag(name) === withTag(this.model)) ? 'ready' : 'loading';
-    } catch (err) {
-      return unresolvedHost(err) ? 'absent' : 'down';
+    } catch {
+      return 'down';
     }
+  }
+
+  private checkHost(): Promise<void> {
+    this.hostCheck ??= this.lookupHost(new URL(this.baseUrl).hostname)
+      .then(
+        () => {
+          this.absent = false;
+        },
+        (err: unknown) => {
+          this.absent = UNRESOLVED_HOST.has((err as { code?: string }).code ?? '');
+        },
+      )
+      .finally(() => {
+        this.hostCheckedAt = Date.now();
+        this.hostCheck = null;
+      });
+    return this.hostCheck;
   }
 
   generate(request: LocalRequest): Promise<string> {

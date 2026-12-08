@@ -204,31 +204,64 @@ describe('translation provider choice', () => {
 });
 
 describe('Ollama client status', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
 
-  // What fetch (undici) throws when the request does not get through.
-  const fetchFailing = (code: string) =>
+  // What dns.lookup throws for a Compose service that is not running.
+  const unresolved = Object.assign(new Error('getaddrinfo ENOTFOUND ollama'), { code: 'ENOTFOUND' });
+  const resolves = async () => ({ address: '172.19.0.9', family: 4 });
+  const client = (lookupHost: (hostname: string) => Promise<unknown> = resolves) =>
+    new OllamaClient('http://ollama:11434', 'qwen2.5:1.5b', lookupHost);
+  /** Ollama's GET /api/tags listing `models`; counts the requests. */
+  const tags = (models: { name: string }[]) => {
+    const fetched = { count: 0 };
     vi.stubGlobal('fetch', async () => {
-      throw new TypeError('fetch failed', { cause: Object.assign(new Error(code), { code }) });
+      fetched.count++;
+      return Response.json({ models });
     });
-  const status = () => new OllamaClient('http://ollama:11434', 'qwen2.5:1.5b').status();
+    return fetched;
+  };
 
-  it('is absent when the ollama host does not resolve (profile off)', async () => {
-    fetchFailing('ENOTFOUND');
-    expect(await status()).toBe('absent');
+  it('is absent, without asking Ollama, when the ollama host does not resolve (profile off)', async () => {
+    const fetched = tags([]);
+    const local = client(async () => {
+      throw unresolved;
+    });
+    expect(await local.status()).toBe('absent');
+    expect(await local.status()).toBe('absent');
+    expect(fetched.count).toBe(0);
+  });
+
+  it('notices the profile turned on later, on a background check', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    tags([{ name: 'qwen2.5:1.5b' }]);
+    let running = false;
+    const local = client(async () => {
+      if (!running) throw unresolved;
+    });
+    expect(await local.status()).toBe('absent');
+
+    running = true;
+    vi.advanceTimersByTime(31_000);
+    expect(await local.status()).toBe('absent');
+    expect(await local.status()).toBe('ready');
   });
 
   it('is down when ollama resolves but does not answer', async () => {
-    fetchFailing('ECONNREFUSED');
-    expect(await status()).toBe('down');
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error('ECONNREFUSED'), { code: 'ECONNREFUSED' }) });
+    });
+    expect(await client().status()).toBe('down');
   });
 
   it('is loading until the model is listed, and ready afterwards', async () => {
-    const tags = (models: { name: string }[]) => vi.stubGlobal('fetch', async () => Response.json({ models }));
+    const local = client();
     tags([]);
-    expect(await status()).toBe('loading');
+    expect(await local.status()).toBe('loading');
     tags([{ name: 'qwen2.5:1.5b' }]);
-    expect(await status()).toBe('ready');
+    expect(await local.status()).toBe('ready');
   });
 });
 

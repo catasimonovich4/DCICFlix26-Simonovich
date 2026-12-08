@@ -1,4 +1,4 @@
-import type { Db } from 'mongodb';
+import type { Db, ObjectId } from 'mongodb';
 import type { AuditLog } from '../../audit.js';
 import { bulkWriteInChunks } from '../../bulk.js';
 import type { ReviewDoc } from '../types.js';
@@ -19,12 +19,21 @@ function isNewer(a: ReviewDoc, b: ReviewDoc): boolean {
   return a._id.toHexString() > b._id.toHexString();
 }
 
-export async function resolveDuplicateVotes(db: Db, reviews: ReviewDoc[], audit: AuditLog): Promise<{ reviews: ReviewDoc[]; changes: number }> {
+export interface DiscardedVote {
+  review: ReviewDoc;
+  kept: ReviewDoc;
+}
+
+/**
+ * Every vote of an identified user that loses to a newer one for the same movie. `movieOf` says
+ * which movie a review counts for: its own, or the copy it is about to be merged into.
+ */
+export function findDuplicateVotes(reviews: ReviewDoc[], movieOf: (review: ReviewDoc) => ObjectId = (review) => review.movie_id): DiscardedVote[] {
   const latest = new Map<string, ReviewDoc>();
-  const discarded: { review: ReviewDoc; key: string }[] = [];
+  const losers: { review: ReviewDoc; key: string }[] = [];
   for (const review of reviews) {
     if (typeof review.user_id !== 'string') continue;
-    const key = `${review.movie_id.toHexString()}|${review.user_id}`;
+    const key = `${movieOf(review).toHexString()}|${review.user_id}`;
     const current = latest.get(key);
     if (!current) {
       latest.set(key, review);
@@ -32,24 +41,38 @@ export async function resolveDuplicateVotes(db: Db, reviews: ReviewDoc[], audit:
     }
     const [winner, loser] = isNewer(review, current) ? [review, current] : [current, review];
     latest.set(key, winner);
-    discarded.push({ review: loser, key });
+    losers.push({ review: loser, key });
   }
+  return losers.map(({ review, key }) => ({ review, kept: latest.get(key)! }));
+}
 
-  for (const { review, key } of discarded) {
+/** Deletes the losing votes, each one audited with the review that was kept. */
+export async function discardVotes(db: Db, audit: AuditLog, discarded: DiscardedVote[]): Promise<void> {
+  for (const { review, kept } of discarded) {
     audit.record(
       'review',
       review._id,
       'duplicate_vote_resolved',
       { user_id: review.user_id, movie_id: review.movie_id.toHexString(), rating: review.rating ?? null, date: review.date ?? null },
-      { keptReviewId: latest.get(key)!._id.toHexString() },
+      { keptReviewId: kept._id.toHexString() },
     );
   }
   await bulkWriteInChunks(
     db.collection<ReviewDoc>('reviews'),
     discarded.map(({ review }) => ({ deleteOne: { filter: { _id: review._id } } })),
   );
+}
+
+export async function resolveDuplicateVotes(db: Db, reviews: ReviewDoc[], audit: AuditLog): Promise<{ reviews: ReviewDoc[]; changes: number }> {
+  const discarded = findDuplicateVotes(reviews);
+  await discardVotes(db, audit, discarded);
   const removed = new Set(discarded.map(({ review }) => review));
   return { reviews: reviews.filter((review) => !removed.has(review)), changes: discarded.length };
+}
+
+/** Whether the unique vote index exists, that is, whether an earlier run already finished this step. */
+export function hasUniqueVoteIndex(db: Db): Promise<boolean> {
+  return db.collection('reviews').indexExists(UNIQUE_VOTE_INDEX);
 }
 
 /**

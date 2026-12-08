@@ -40,36 +40,48 @@ function fromRecommendation(movie: RecommendedMovie): CardMovie {
 
 const POPULAR = {
   label: <>Popular entre todos</>,
+  short: <>Popular entre todos</>,
   detail: 'De las mejor puntuadas en IMDb (puntaje ponderado por cantidad de votos).',
 };
 
-/** Short label of a recommendation's reason (chip or card badge) and the detail for its tooltip. */
-function describeReason(reason?: Reason): { label: ReactNode; detail: string } {
+/** The name a card's reason refers to: the only part of the short label that is cut, with an ellipsis. */
+const Ref = ({ children }: { children: ReactNode }) => <em className="reason-ref">{children}</em>;
+
+/**
+ * A recommendation's reason: `label` is the whole text (hero chip), `short` the card version that always
+ * fits in two lines (a phrase that is never cut plus one truncatable name) and `detail` the tooltip.
+ */
+function describeReason(reason?: Reason): { label: ReactNode; short: ReactNode; detail: string } {
   switch (reason?.type) {
     case 'porque_te_gusto':
       if (!reason.title) return POPULAR;
       return {
         label: <>Porque te gustó <em>{reason.title}</em></>,
+        short: <>Porque te gustó <Ref>{reason.title}</Ref></>,
         detail: `Se parece a ${reason.title}, una de las que mejor calificaste.`,
       };
     case 'mismo_director':
       return {
         label: reason.title ? <>Del mismo director que <em>{reason.title}</em></> : <>Dirigida por <em>{reason.director}</em></>,
+        short: reason.title ? <>Mismo director que <Ref>{reason.title}</Ref></> : <>Dirigida por <Ref>{reason.director}</Ref></>,
         detail: `Dirigida por ${reason.director}${reason.title ? `, como ${reason.title}, que te gustó` : ''}.`,
       };
     case 'mismo_actor':
       return {
         label: reason.title ? <>Con <em>{reason.actor}</em> (también en <em>{reason.title}</em>)</> : <>Con <em>{reason.actor}</em></>,
+        short: <>Con <Ref>{reason.actor}</Ref></>,
         detail: `${reason.actor} actúa en esta película${reason.title ? ` y en ${reason.title}, que te gustó` : ''}.`,
       };
     case 'gustos_parecidos':
       return {
         label: <>Popular entre usuarios con gustos parecidos</>,
+        short: <>Gustos parecidos a los tuyos</>,
         detail: 'Los usuarios que califican parecido a vos la puntuaron alto (filtrado colaborativo).',
       };
     case 'joya_poco_vista':
       return {
         label: <>Joya poco vista</>,
+        short: <>Joya poco vista</>,
         detail: 'Nadie la reseñó todavía: llegó por su parecido con el conjunto de lo que te gusta y su nota en IMDb.',
       };
     default:
@@ -87,8 +99,8 @@ function ReasonChip({ reason }: { reason: Reason }) {
 }
 
 function ReasonBadge({ reason }: { reason?: Reason }) {
-  const { label, detail } = describeReason(reason);
-  return <span title={detail}>{label}</span>;
+  const { short, detail } = describeReason(reason);
+  return <span title={detail}>{short}</span>;
 }
 
 interface HeroItem extends CardMovie {

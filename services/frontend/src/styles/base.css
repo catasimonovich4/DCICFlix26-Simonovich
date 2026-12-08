@@ -453,6 +453,17 @@ select {
   color: #fff;
 }
 
+/* The name in a reason's short label: it moves to the second line when it does not fit after the
+   phrase, and only it is cut there, so the phrase is always whole. */
+.card__badge .reason-ref {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
 .card__title {
   margin-top: 8px;
   overflow: hidden;

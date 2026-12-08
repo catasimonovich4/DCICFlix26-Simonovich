@@ -13,9 +13,9 @@ export function review(fields: Record<string, unknown> = {}): ReviewDoc {
 
 /**
  * In-memory stand-in for the few Db methods the rules use. `bulkWrite` records the operations
- * per collection; `aggregate`, `find` and `deleteMany` answer with the canned results.
+ * per collection; `aggregate`, `find`, `deleteMany` and `indexExists` answer with the canned results.
  */
-export function fakeDb(results: { aggregate?: unknown[]; find?: unknown[] } = {}) {
+export function fakeDb(results: { aggregate?: unknown[]; find?: unknown[]; indexes?: string[] } = {}) {
   const writes = new Map<string, unknown[]>();
   const collection = vi.fn((name: string) => ({
     bulkWrite: vi.fn(async (operations: unknown[]) => {
@@ -25,6 +25,7 @@ export function fakeDb(results: { aggregate?: unknown[]; find?: unknown[] } = {}
     find: () => ({ toArray: async () => results.find ?? [] }),
     deleteMany: vi.fn(async () => ({ deletedCount: 0 })),
     insertMany: vi.fn(async () => ({})),
+    indexExists: async (name: string) => (results.indexes ?? []).includes(name),
   }));
   return { db: { collection } as unknown as Db, writes };
 }

@@ -69,7 +69,11 @@ services:
     restart: unless-stopped
 
   gateway:
-    build: ./services/gateway
+    build:
+      context: ./services/gateway
+      # Search shared with asistente-ia (packages/catalog-search).
+      additional_contexts:
+        catalog-search: ./packages/catalog-search
     environment:
       PORT: ${GATEWAY_PORT:-3000}
       MONGO_URL: ${MONGO_URL:-mongodb://mongo:27017}
@@ -77,6 +81,8 @@ services:
       RABBITMQ_URL: ${RABBITMQ_URL:-amqp://guest:guest@rabbitmq:5672}
       RECOMMENDER_URL: ${RECOMMENDER_URL:-http://recomendador:8000}
       ASISTENTE_IA_URL: ${ASISTENTE_IA_URL:-http://asistente-ia:3100}
+      # Chat messages per client (IP) and minute; each one costs 1 to 4 Gemini requests.
+      CHAT_MAX_PER_MINUTE: ${CHAT_MAX_PER_MINUTE:-8}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     networks:
       - red_front
@@ -158,10 +164,11 @@ services:
       SIMILAR_W_QUALITY: ${SIMILAR_W_QUALITY:-0.15}
       # At most this many similar movies of one saga or one director.
       SIMILAR_MAX_PER_GROUP: ${SIMILAR_MAX_PER_GROUP:-3}
-      # "Recomendadas para vos": α·svd + β·content + γ·quality.
-      HYBRID_ALPHA: ${HYBRID_ALPHA:-0.5}
-      HYBRID_BETA: ${HYBRID_BETA:-0.35}
-      HYBRID_GAMMA: ${HYBRID_GAMMA:-0.15}
+      # "Recomendadas para vos": α·svd + β·content + γ·quality. The SVD weighs least: in this dataset it
+      # does not beat the mean + biases baseline (docs/evaluacion.md, where these weights were chosen).
+      HYBRID_ALPHA: ${HYBRID_ALPHA:-0.3}
+      HYBRID_BETA: ${HYBRID_BETA:-0.45}
+      HYBRID_GAMMA: ${HYBRID_GAMMA:-0.25}
       # MMR rerank of each top: λ·relevance − (1−λ)·similarity to what is already in it (1 = no rerank).
       MMR_LAMBDA: ${MMR_LAMBDA:-0.7}
       SVD_N_FACTORS: ${SVD_N_FACTORS:-50}
@@ -190,19 +197,31 @@ services:
     restart: unless-stopped
 
   asistente-ia:
-    build: ./services/asistente-ia
+    build:
+      context: ./services/asistente-ia
+      additional_contexts:
+        catalog-search: ./packages/catalog-search
     environment:
       PORT: 3100
       MONGO_URL: ${MONGO_URL:-mongodb://mongo:27017}
       MONGO_DB: ${MONGO_DB:-peliculas-proyectos}
-      # Optional, same key as agente-limpieza (shared free-tier quota). Empty = only cached translations.
+      # The chat's get_recommendations and get_similar tools.
+      RECOMMENDER_URL: ${RECOMMENDER_URL:-http://recomendador:8000}
+      # Optional, same key as agente-limpieza (shared free-tier quota). Empty = only cached
+      # translations and no chat.
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-gemini-3.5-flash-lite}
       LLM_MIN_INTERVAL_MS: ${LLM_MIN_INTERVAL_MS:-4000}
+      # Local model that answers when Gemini cannot (no key, quota, outage); "none" turns it off.
+      # It only exists with the "ollama" profile; without it, Gemini failures answer 503.
+      LLM_FALLBACK: ${LLM_FALLBACK:-ollama}
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     networks:
       - red_back
       - red_datos
+    # No dependency on ollama (optional): it asks whether the model is there on each fallback.
     depends_on:
       mongo:
         condition: service_healthy
@@ -214,6 +233,46 @@ services:
       start_period: 30s
       start_interval: 2s
     restart: unless-stopped
+
+  # Local LLM, the optional fallback of asistente-ia. Off by default: its image is ~3.5 GB and
+  # Compose pulls every image before starting. Turn it on with COMPOSE_PROFILES=ollama in .env or
+  # `docker compose --profile ollama up`. Runs on CPU; red_back gives it the internet access
+  # ollama-pull needs. Nothing waits for it.
+  ollama:
+    profiles: ["ollama"]
+    image: ollama/ollama:0.40.21
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - red_back
+    mem_limit: 3g
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    restart: unless-stopped
+
+  # Downloads OLLAMA_MODEL into ollama_data in the background and exits; once it is there, a
+  # later start only checks the manifest. No service depends on it finishing.
+  ollama-pull:
+    profiles: ["ollama"]
+    image: ollama/ollama:0.40.21
+    entrypoint: ["sh", "-c"]
+    command:
+      - '[ "$$LLM_FALLBACK" = none ] && echo "LLM_FALLBACK=none: nothing to pull" && exit 0; exec ollama pull "$$OLLAMA_MODEL"'
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      LLM_FALLBACK: ${LLM_FALLBACK:-ollama}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b}
+    networks:
+      - red_back
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
 
   frontend:
     build: ./services/frontend
@@ -240,3 +299,4 @@ volumes:
   mongo_initdb:
   rabbitmq_data:
   recomendador_data:
+  ollama_data:

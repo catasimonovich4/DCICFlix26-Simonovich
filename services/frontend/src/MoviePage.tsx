@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useParams } from 'react-router';
-import { postReview, type MovieDetail, type Page, type RecommendedMovie, type Review } from './api';
+import { postReview, type MovieDetail, type Page, type RecommendedMovie, type Review, type TranslatedText as Translation } from './api';
 import { Avatar, ImdbRating, MovieCard, MovieRow, Pagination, Poster, Stars } from './components';
 import { useCurrentUser } from './current-user';
 import { genreLabel } from './genres';
@@ -52,12 +52,22 @@ function TranslateControl({ translations }: { translations: Translations }) {
   );
 }
 
+// After this long the answer probably comes from the local model, which is slower.
+const SLOW_TRANSLATION_MS = 6_000;
+
 /** "Traduciendo…" while the request is in flight, a discreet notice with the cause if it failed. */
 function TranslationNotice({ translations }: { translations: Translations }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (translations.status !== 'loading') return;
+    const timer = window.setTimeout(() => setSlow(true), SLOW_TRANSLATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [translations.status]);
   if (translations.status === 'loading')
     return (
       <span className="translation-notice translation-notice--loading" role="status">
-        Traduciendo…
+        {slow ? 'Traduciendo… puede tardar hasta un minuto si responde el modelo local' : 'Traduciendo…'}
       </span>
     );
   if (translations.status === 'error')
@@ -70,10 +80,12 @@ function TranslationNotice({ translations }: { translations: Translations }) {
 }
 
 /**
- * The translation when there is one, with the AI label and a toggle back to the original.
- * The dataset's texts are in English; `lang` lets the browser hyphenate the justified paragraph.
+ * The translation when there is one, with the AI label (saying whether the local model made it)
+ * and a toggle back to the original. The local model translates the short `plot` instead of the
+ * `fullplot`: `shortOriginal` is then the original shown. The dataset's texts are in English;
+ * `lang` lets the browser hyphenate the justified paragraph.
  */
-function TranslatedText({ original, translated }: { original: string; translated?: string }) {
+function TranslatedText({ original, shortOriginal, translated }: { original: string; shortOriginal?: string; translated?: Translation }) {
   const { lang } = useLanguage();
   const [showOriginal, setShowOriginal] = useState(false);
   if (translated === undefined || !lang)
@@ -85,10 +97,17 @@ function TranslatedText({ original, translated }: { original: string; translated
   return (
     <>
       <p className="justified" lang={showOriginal ? 'en' : lang}>
-        {showOriginal ? original : translated}
+        {showOriginal ? (translated.sourceKey && shortOriginal ? shortOriginal : original) : translated.text}
       </p>
       <div className="translated">
-        {!showOriginal && <span className="tag-ai">✦ Traducido por IA</span>}
+        {!showOriginal &&
+          (translated.provider === 'ollama' ? (
+            <span className="tag-ai tag-ai--local" title="Gemini no estaba disponible: tradujo un modelo que corre en el servidor. Puede ser menos precisa.">
+              ✦ Traducido por IA local{translated.sourceKey ? ' (sinopsis breve)' : ''}
+            </span>
+          ) : (
+            <span className="tag-ai">✦ Traducido por IA</span>
+          ))}
         <button type="button" className="link-button" onClick={() => setShowOriginal((value) => !value)}>
           {showOriginal ? 'Ver traducción' : 'Ver original'}
         </button>
@@ -129,7 +148,7 @@ function Hero({ movie, translations }: { movie: MovieDetail; translations: Trans
           <div className="movie-hero__plot">
             <TranslateControl translations={translations} />
             {key ? (
-              <TranslatedText original={movie.fullplot ?? movie.plot ?? ''} translated={translations.texts.get(key)} />
+              <TranslatedText original={movie.fullplot ?? movie.plot ?? ''} shortOriginal={movie.plot} translated={translations.texts.get(key)} />
             ) : (
               <p className="hint">Sin sinopsis.</p>
             )}
@@ -273,7 +292,7 @@ function RatingForm({ movieId, onSent }: { movieId: string; onSent: () => void }
   );
 }
 
-function ReviewItem({ review, translated }: { review: Review; translated?: string }) {
+function ReviewItem({ review, translated }: { review: Review; translated?: Translation }) {
   const when = review.date ?? review.createdAt;
   const author = review.anonymous || !review.user_id ? 'Anónimo' : (review.user_name ?? review.user_id);
   return (

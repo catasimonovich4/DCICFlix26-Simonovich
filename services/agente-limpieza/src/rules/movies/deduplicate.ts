@@ -1,6 +1,7 @@
 import type { AnyBulkWriteOperation, Db, ObjectId } from 'mongodb';
 import type { AuditLog } from '../../audit.js';
 import { bulkWriteInChunks } from '../../bulk.js';
+import { discardVotes, findDuplicateVotes, hasUniqueVoteIndex } from '../reviews/duplicate-votes.js';
 import type { MovieDoc, ReviewDoc } from '../types.js';
 
 // "Cross of Iron, The" is read as "The Cross of Iron".
@@ -63,7 +64,7 @@ function titleQuality(title: string): number {
  * The best-written title among the copies: "The Cross of Iron" over "Cross of Iron" over
  * "cross of iron". On a tie the winner keeps its own title.
  */
-export function pickTitle(winner: MovieDoc, copies: MovieDoc[]): unknown {
+function pickTitle(winner: MovieDoc, copies: MovieDoc[]): unknown {
   let best = winner.title;
   for (const { title } of copies) {
     if (typeof title !== 'string') continue;
@@ -72,7 +73,7 @@ export function pickTitle(winner: MovieDoc, copies: MovieDoc[]): unknown {
   return best;
 }
 
-export interface MergePlan {
+interface MergePlan {
   winner: MovieDoc;
   losers: MovieDoc[];
   /** Title the winner ends up with (its own unless another copy has a better-written one). */
@@ -98,6 +99,31 @@ export function planMerges(movies: MovieDoc[]): MergePlan[] {
 }
 
 /**
+ * On a forced run the unique vote index already exists, and moving the reviews of a losing copy
+ * onto the winner would break it where one user voted for two copies of the group. Those votes are
+ * resolved first with the duplicate-vote rule (newest wins, audited). On the first run there is no
+ * index yet: the duplicate-vote step resolves them later, once the dates are normalized.
+ */
+async function resolveMergeCollisions(db: Db, plans: MergePlan[], audit: AuditLog): Promise<number> {
+  if (!(await hasUniqueVoteIndex(db))) return 0;
+  const target = new Map<string, ObjectId>();
+  const copies: ObjectId[] = [];
+  for (const { winner, losers } of plans) {
+    for (const { _id } of [winner, ...losers]) {
+      target.set(_id.toHexString(), winner._id);
+      copies.push(_id);
+    }
+  }
+  const reviews = await db
+    .collection<ReviewDoc>('reviews')
+    .find({ movie_id: { $in: copies }, user_id: { $type: 'string' } })
+    .toArray();
+  const discarded = findDuplicateVotes(reviews, (review) => target.get(review.movie_id.toHexString()) ?? review.movie_id);
+  await discardVotes(db, audit, discarded);
+  return discarded.length;
+}
+
+/**
  * Merges copies of the same movie. Reviews of the losing copies are moved to the winner before
  * the losers are deleted, and the winner takes the best-written title of the group.
  * Expects the movies already normalized by the step 1 rules; returns the surviving movies.
@@ -106,6 +132,7 @@ export async function deduplicateMovies(db: Db, movies: MovieDoc[], audit: Audit
   const plans = planMerges(movies);
   if (plans.length === 0) return { movies, changes: 0 };
 
+  const votesResolved = await resolveMergeCollisions(db, plans, audit);
   const loserIds = plans.flatMap(({ losers }) => losers.map(({ _id }) => _id));
   const reviewCounts = new Map<string, number>(
     (
@@ -143,5 +170,8 @@ export async function deduplicateMovies(db: Db, movies: MovieDoc[], audit: Audit
   ]);
 
   const removed = new Set(loserIds.map((id) => id.toHexString()));
-  return { movies: movies.filter((movie) => !removed.has(movie._id.toHexString())), changes: loserIds.length + retitles.length };
+  return {
+    movies: movies.filter((movie) => !removed.has(movie._id.toHexString())),
+    changes: votesResolved + loserIds.length + retitles.length,
+  };
 }

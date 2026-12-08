@@ -1,0 +1,52 @@
+# Prompt 15 — Cierre: ajuste de motivos, últimos arreglos, README final y verificación
+
+Leé `CLAUDE.md`, `docs/contratos.md`, `docs/evaluacion.md` y el README antes de empezar. Seguí las reglas de "Flujo de Git" y "Cupo del LLM". **Esta es una sesión nueva:** ubicate con `git status`, `git log --oneline -15` y el README. Rama: `chore/cierre`, creada desde `develop` actualizado (tiene que incluir los prompts 10, 13, 14 y 14b, con Ollama como perfil opcional; si falta alguno, frená y avisame). **No uses `down -v` en el stack de trabajo. 0 solicitudes a Gemini.**
+
+Es la última tarea antes de pasar a `master`. **No agregues funcionalidades nuevas.**
+
+## 1. Recomendador: motivos honestos
+La evaluación muestra que el SVD no aprende gustos individuales en este dataset (empata con el baseline de sesgos), pero hoy casi todas las tarjetas dicen "Popular entre usuarios con gustos parecidos". Esa etiqueta promete algo que el modelo no hace.
+- **Peso del SVD:** bajá `HYBRID_ALPHA` en el compose (por ejemplo, a 0,3) y redistribuí el resto entre contenido y calidad. Probá 2 o 3 combinaciones con `evaluate.py` y elegí la que mantenga la personalización y la cobertura al nivel actual o mejor, sin empeorar la precisión de forma significativa. Justificá la elección con la tabla.
+- **Prioridad de los motivos**, independiente de los pesos:
+  1. si comparte director con una película que el usuario puntuó alto → "Del mismo director que *X*";
+  2. si comparte actor → "Con *Actor* (también en *X*)";
+  3. si la similitud de contenido con una película puntuada alto es mayor o igual al umbral → "Porque te gustó *X*";
+  4. si es una película sin reseñas → "Joya poco vista";
+  5. "Popular entre usuarios con gustos parecidos" **solo** si no hay ningún vínculo de contenido;
+  6. si no, "Popular".
+- Reportá la distribución de motivos antes y después. El objetivo es que "gustos parecidos" deje de dominar.
+- Actualizá `docs/evaluacion.md`, la sección 7 del README (tabla, pesos, distribución de motivos y su justificación) y las capturas de los motivos. Los tests del recomendador tienen que cubrir la nueva prioridad.
+
+## 2. Caso borde de la deduplicación (corridas forzadas)
+Si una fusión nueva junta dos copias que votó el mismo usuario, reasignar las reseñas choca con el índice único `{movie_id, user_id}`. Antes de reasignar, resolvé esos choques con la misma regla de voto duplicado (gana el más reciente, se registra en la auditoría). Agregá un test que lo reproduzca.
+
+## 3. README final
+- **URL real del repo** en lugar de `<repo>`: `https://github.com/catasimonovich4/DCICFlix26-Simonovich`.
+- **Requisitos:** Docker Compose **2.17 o posterior** (por `additional_contexts`).
+- **Autoría:** "Alumna: Catalina Simonovich". En la sección "Desarrollo asistido por IA", reemplazá "el equipo" por una redacción correcta para una autora individual (por ejemplo, "revisados e integrados por la autora").
+- **Sección 9:** la lista completa de motivos de error y sus mensajes (`no_api_key`, `quota_exhausted`, `rate_limited`, `llm_unavailable`, `not_ready` y, si existe, `local_model_loading`), para la traducción y para el chat.
+- **Capturas nuevas** en `docs/capturas/`, con el diseño actual: welcome, explorar con usuario, ficha (con traducción), chat, `/audit`, cold start con progreso (simulado, sin `down -v`) y mobile. Reemplazá las viejas y borrá las que ya no se usen.
+- **Coherencia de números:** revisá que las cifras del README, `docs/contratos.md` y `docs/evaluacion.md` coincidan con la base actual (19.150 películas, cantidad de reseñas, casos por regla, latencias, cantidad de tests). Si alguna cambió, actualizala desde una medición, no a mano.
+- **Índice** al principio con enlaces a cada sección, y verificá que todos los enlaces internos y a archivos funcionen.
+- **Ollama:** revisá que esté documentado como **opcional** (perfil `ollama`, desactivado por defecto) en todo el README, sin frases que sugieran que se descarga en el arranque normal. Que quede claro cómo activarlo, qué descarga y que es solo un respaldo de la traducción y el chat.
+
+## 4. Repo y código
+- Versioná en `docs/prompts/` **todos** los prompts que falten (11, 12, 14b y 15). Revisá antes que no contengan claves.
+- **Revisión rápida de calidad:** `knip` en los servicios TS (incluido `packages/catalog-search`), `vulture` en Python, sin restos de depuración ni exports sin uso nuevos desde el prompt 07. Reportá lo que encuentres y corregí lo trivial.
+- **Historial sin secretos:** `git log -p --all` sin ninguna clave con la forma de una API key de Google (`AIza…` con valor real).
+- `CLAUDE.md` coherente con el estado final: servicios, redes, reglas.
+- `.env.example` con **todas** las variables que el compose espera desde el `.env`, con comentarios.
+
+## 5. Verificación final desde un clon limpio
+En un proyecto de Compose separado (`COMPOSE_PROJECT_NAME`), sin LLM (`--env-file` vacío), **sin el perfil `ollama`** (como lo van a correr los docentes) y sin tocar el stack de trabajo:
+1. Cold start hasta `listo`, sin pasos manuales, con el tiempo medido.
+2. `test-all.sh`, `verify-isolation.sh`, `verify-clean.sh`, `bench-recs.sh` y `bench-search.sh` en verde.
+3. Reseña de punta a punta.
+4. Warm start (`down` + `up`).
+5. Borrá el clon y sus volúmenes. El stack de trabajo queda igual y con la clave en `asistente-ia` y `agente-limpieza` (confirmalo).
+
+## 6. Autoevaluación final
+Tabla con cada criterio de la rúbrica: evidencia, nivel estimado y riesgos que quedan. Sé crítico.
+
+## 7. Cierre
+Push de la rama, lista de commits y descripción sugerida para el PR hacia `develop`. Solicitudes a Gemini: 0.

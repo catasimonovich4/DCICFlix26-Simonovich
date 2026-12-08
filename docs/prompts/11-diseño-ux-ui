@@ -1,0 +1,77 @@
+# Prompt 11 — Rediseño UI/UX: welcome page, estética cinematográfica, logo y pantallas de carga
+
+Leé `CLAUDE.md` antes de empezar. Seguí las reglas de "Flujo de Git" y "Cupo del LLM". Rama: `feat/diseno-ui`, creada desde `develop` actualizado.
+
+**Objetivo:** que DCIC-Flix26 se vea como una plataforma de streaming moderna. **No se pierde ninguna funcionalidad**: catálogo, búsqueda ampliada, filtros, selector de usuario, ficha, calificación, reseñas, recomendaciones con motivo, similares, traducción (si ya está en `develop`), banner de estado y `/audit`. Fuera del pequeño cambio del agente de la sección 6, **no se toca el backend**.
+
+## 1. Dirección visual (inspirada en referencias de UI de streaming; no copiar marcas ni assets)
+- **Identidad DCIC-UNS:** el proyecto lleva la impronta del Departamento de Ciencias e Ingeniería de la Computación. Usá su **azul institucional** como color de marca, tipografía geométrica y pesada para los rótulos de marca, y motivos sutiles de **pistas de circuito y código binario** como textura decorativa (en fondos, separadores y estados de carga, con baja opacidad).
+  - **No reproduzcas** el emblema oficial del DCIC ni el de la UNS: la marca del proyecto es el logo propio de la sección 2.
+  - Si el equipo agrega el logo oficial del DCIC como archivo (`services/frontend/src/assets/dcic-oficial.*`), usalo **solo** en un pie de página de créditos ("Proyecto final · Tópicos Avanzados de Desarrollo Web · DCIC · UNS"). Si el archivo no está, el pie va solo con texto.
+- **Paleta oscura cinematográfica:** fondo casi negro (`#0E0E12`) y superficies `#17171D` / `#1F1F27`. Texto principal `#F4F4F5` y secundario `#A1A1AA`. **Acento azul DCIC** (`#4C7BEA` sobre fondos oscuros y `#2B4DA0` como azul institucional), usado en botones, enlaces, chips activos y foco. Estrellas en ámbar. Rojo solo para errores.
+- **Tipografía:**
+  - **Russo One** (geométrica y pesada, en línea con el logotipo del DCIC) para la marca, los títulos grandes de los héroes y los encabezados de sección. Es la misma fuente del logo;
+  - **Inter** para el resto (texto, metadatos y controles).
+  
+  Las dos empaquetadas con `@fontsource` (sin depender de un CDN).
+- **Imágenes:** grandes, con overlays en degradado oscuro para que el texto se lea. El dataset no trae fondos horizontales: el "backdrop" de los héroes es el **póster ampliado y desenfocado**, con un degradado encima, y el póster nítido en una tarjeta.
+- **Formas:** tarjetas con esquinas redondeadas (12–16 px), sombras suaves, chips y botones tipo píldora (bordes finos o rellenos con el acento).
+- **Micro-interacciones:** hover con leve zoom y elevación en las tarjetas, transiciones suaves y *skeletons* mientras carga. Respetar `prefers-reduced-motion`.
+- **Accesibilidad:** contraste AA, foco visible y textos alternativos.
+
+## 2. Logo
+- Los archivos ya están en `services/frontend/src/assets/` (si faltan, frená y pedímelos):
+  - `logo-full-dark-bg.svg`: isotipo + "DCIC / FLIX26", para fondos oscuros (el principal de la app);
+  - `logo-full-light-bg.svg`: la misma versión para fondos claros;
+  - `logo-icon.svg` / `logo-icon-light.svg`: solo el isotipo (pluma con un "play" en el espacio negativo y pistas de circuito), en azul institucional y en azul claro para fondos oscuros.
+- El texto del logo ("DCIC / FLIX26", en Russo One) ya está **convertido a trazos** dentro del SVG, así que no depende de que la fuente esté cargada. No lo reemplaces por texto.
+- Crear un componente `Logo` con dos variantes, `full` e `icon`, y generar el **favicon** a partir de `logo-icon.svg`.
+- **Variante animada** para las pantallas de carga, solo con CSS o SVG y sin librerías: un brillo que recorre la pluma de abajo hacia arriba (máscara o degradado animado) y un pulso suave en los nodos del circuito. Si para animar los nodos por separado hace falta dividir el trazado en partes, hacelo sin cambiar la forma.
+
+## 3. Welcome page (`/`) — nueva
+Inspirada en una landing de marca minimalista:
+- **Fondo:** un mosaico de pósters del catálogo, desenfocado y oscurecido (por ejemplo, los 30 con más votos), con un leve movimiento lento (*parallax* o desplazamiento) que se desactiva con *reduced motion*.
+- **Al centro:** el logo grande, un tagline (por ejemplo, "Tu próxima película, curada por datos e IA"), dos o tres líneas que expliquen la plataforma y cifras en vivo (películas, reseñas y usuarios, desde la API).
+- **CTA principal:** "Explorar catálogo" → `/explorar`. Opcionalmente, elegir el usuario desde ahí.
+- Un chip discreto con el estado del sistema (curando / indexando / listo).
+
+## 4. Explorar (`/explorar`) — el inicio actual, rediseñado
+- **Encabezado:** transparente sobre el héroe y sólido con desenfoque al hacer scroll. Contiene el logo (lleva a `/explorar`), los enlaces Inicio y Explorar, el buscador y el **selector de usuario como una píldora con avatar de iniciales**. **El selector de idioma NO va en el encabezado**: vive solo en la ficha (ver sección 5).
+- **Héroe destacado** (inspirado en una portada de serie con carrusel):
+  - a la izquierda: estrellas y nota de IMDb `x / 10`, **título grande en Russo One**, sinopsis corta y botones "Ver ficha" y "Calificar";
+  - a la derecha: un **carrusel horizontal de tarjetas** (póster, título y nota), con flechas y un contador `01 — 07`;
+  - contenido: las recomendaciones del usuario elegido. Si no hay usuario o el sistema no está listo, las mejor valoradas (WR).
+- **Filas horizontales con scroll:**
+  - "Recomendadas para vos", con el chip de motivo sobre cada tarjeta;
+  - "Mejor valoradas";
+  - dos o tres filas por género popular.
+- **Catálogo completo:** grilla de pósters con chips de género para filtrar, búsqueda con el motivo de coincidencia y paginado prolijo.
+
+## 5. Ficha (`/movies/:id`)
+- **Héroe** con el póster desenfocado de fondo, el póster nítido en una tarjeta, el título en Russo One, metadatos en chips (año, duración, clasificación, géneros) y la nota.
+- **Reparto como fila de avatares circulares con iniciales** (sin fotos), cada uno enlazado a la búsqueda por esa persona. El director, destacado.
+- **Calificar:** tarjeta con estrellas grandes interactivas y textarea, con los estados deshabilitados claros.
+- **Reseñas:** lista estilo "episodios" (tarjetas apiladas con estrellas, nombre o "Anónimo", fecha y las etiquetas "Nota inferida por IA" y "Traducido por IA" si corresponde).
+- **Control de traducción** junto a la sinopsis: un selector compacto tipo píldora ("🌐 Traducir: Original / Español / Português / Français / Italiano") con el estado "Traduciendo…" y el botón "Ver original". Afecta la sinopsis y las reseñas de esa ficha; la preferencia se recuerda para las otras fichas. Es el único lugar de la app donde se traduce.
+- **"Películas similares":** fila horizontal.
+
+## 6. Pantallas de carga y arranque (respetando el enunciado)
+- **Splash con el logo animado** solo mientras la app hace su **primera** consulta de estado (unos cientos de ms). En warm start desaparece apenas responde.
+- **Durante el cold start NO se bloquea la navegación** (el enunciado exige poder explorar el catálogo). En lugar del banner actual:
+  - una **tarjeta flotante o barra superior** con el isotipo animado y el **progreso por etapas**: Normalizando → Deduplicando → Reseñas → Imputando con IA (lote *x* de *y*) → Entrenando recomendador → Listo;
+  - al llegar a `listo`, una animación breve de "¡Listo!" y los controles se habilitan solos.
+- **Para el progreso hace falta un cambio mínimo en el agente:** escribir en `system_state.cleaning.progress` `{ step, current, total }`, actualizado cada pocos segundos (sin sobrecargar Mongo). El gateway lo expone en `/api/status`. Documentalo en los contratos.
+
+## 7. `/audit`
+Mismo estilo visual (tarjetas, tipografía, tablas legibles). Sin cambios de funcionalidad.
+
+## 8. Responsivo
+Versión mobile prolija: el héroe se apila, los carruseles se deslizan con el dedo y el encabezado pasa a un menú compacto.
+
+## 9. Verificación que tenés que hacer y reportarme
+1. Capturas con Playwright en **escritorio (1440 px) y mobile (390 px)** de: welcome, explorar (con y sin usuario), búsqueda, ficha con reseñas, `/audit` y el estado de cold start con progreso. Para este último, simulá la fase en `system_state` como en el prompt 05 (**sin `down -v`**). Sin errores en la consola.
+2. Recorrido funcional completo: welcome → explorar → buscar → ficha → calificar → la reseña aparece, más el logo y los botones atrás y adelante. Todo funciona igual que antes.
+3. El tamaño del bundle antes y después; que no se haya disparado por las fuentes o por dependencias.
+4. `verify-isolation.sh` y `verify-clean.sh` dan PASS, y `test-all.sh` también, si existe. 0 solicitudes a Gemini.
+5. Actualizá las capturas o la descripción de la interfaz en el README, si las hay.
+6. Push de la rama, lista de commits y descripción sugerida para el PR hacia `develop`.

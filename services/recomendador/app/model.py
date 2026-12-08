@@ -20,7 +20,8 @@ logger = logging.getLogger(__name__)
 _MODEL_FILE = "model.joblib"
 # Bumped when the stored model or what it serves changes: a model of another format is retrained.
 # 2: tops reranked with MMR, reasons by component, similar capped by saga or director.
-_FORMAT = 2
+# 3: reasons with content links first; the SVD only explains a movie without one.
+_FORMAT = 3
 
 
 @dataclass(frozen=True)

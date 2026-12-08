@@ -35,7 +35,8 @@
 .startup {
   position: fixed;
   right: 24px;
-  bottom: 24px;
+  /* Above the assistant's button (.chat-fab), which takes the corner. */
+  bottom: 96px;
   z-index: 40;
   width: min(360px, calc(100vw - 32px));
   padding: 16px 18px;

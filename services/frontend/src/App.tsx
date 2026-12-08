@@ -1,10 +1,11 @@
 import { Link, Outlet } from 'react-router';
+import { ChatWidget } from './chat/ChatWidget';
 import { Footer } from './components';
 import { Header } from './Header';
 import { StartupProgress } from './startup';
 import { useSystemStatus } from './system-status';
 
-export function GatewayError() {
+function GatewayError() {
   const { error } = useSystemStatus();
   if (!error) return null;
   return (
@@ -14,7 +15,10 @@ export function GatewayError() {
   );
 }
 
-/** Shell of the browsing pages: header, cold start progress, the routed page and the credits. */
+/**
+ * Shell of the browsing pages: header, cold start progress, the routed page, the credits and the
+ * film assistant (not on the welcome page nor /audit, which are outside this layout).
+ */
 export function Layout() {
   return (
     <>
@@ -23,6 +27,7 @@ export function Layout() {
       <StartupProgress />
       <Outlet />
       <Footer />
+      <ChatWidget />
     </>
   );
 }

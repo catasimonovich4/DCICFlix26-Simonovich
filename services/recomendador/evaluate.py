@@ -5,10 +5,12 @@
 Holds out 20% of each user's reviews, trains on the rest with the same code the service uses and
 prints a Markdown report: RMSE of SVD vs a mean + biases baseline, then for popularity, SVD, content,
 the hybrid and the hybrid + MMR (with and without the seed): precision@10 / recall@10 (relevant = held-out rating >= 4), catalog
-coverage, share of never-reviewed movies, intra-list diversity, novelty and personalization.
+coverage, share of never-reviewed movies, intra-list diversity, novelty and personalization, plus the
+reasons the service would give.
 """
 
 import time
+from collections import Counter
 
 import numpy as np
 import pandas as pd
@@ -97,11 +99,14 @@ def main() -> None:
         reviewers[content.index[movie_id]] = n
     # Share of users who reviewed each movie, +1 smoothed so never-reviewed movies stay finite.
     self_information = -np.log2((reviewers + 1) / (train_users + 1))
+    service_reasons: Counter[str] = Counter()
 
     def hybrid(user_id: str, user_train: pd.DataFrame, mmr_lambda: float, mmr_seed: int = MMR_SEED) -> np.ndarray:
         items = recommend(
             content, collaborative, settings.hybrid_weights, user_id, user_train, K, mmr_lambda=mmr_lambda, mmr_seed=mmr_seed
         )
+        if mmr_lambda == settings.mmr_lambda and mmr_seed == MMR_SEED:
+            service_reasons.update(item["reason"]["type"] for item in items)
         return np.array([content.index[item["movieId"]] for item in items])
 
     mmr = f"λ={settings.mmr_lambda:g}"
@@ -160,6 +165,11 @@ def main() -> None:
             f"| {name} | {np.mean(precision[name]):.4f} | {np.mean(recall[name]):.4f} | {coverage:.1%} "
             f"| {unreviewed:.1%} | {diversity:.3f} | {novelty:.2f} | {personalization(lists[name], n_movies):.3f} |"
         )
+    total = sum(service_reasons.values())
+    print(f"\nMotivos en los top {K} del servicio (híbrido + MMR, siembra {MMR_SEED}):\n")
+    print("| Motivo | Recomendaciones |\n|---|---|")
+    for reason, count in service_reasons.most_common():
+        print(f"| `{reason}` | {count} ({count / total:.1%}) |")
     print("\n## Características del dataset\n")
     dataset_profile(movies, reviews)
 

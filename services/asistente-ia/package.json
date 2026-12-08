@@ -7,17 +7,21 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc",
-    "start": "node dist/index.js"
+    "build:catalog-search": "tsc -p ../../packages/catalog-search",
+    "build": "npm run build:catalog-search && tsc",
+    "start": "node dist/index.js",
+    "test": "npm run build:catalog-search && tsc -p tsconfig.test.json && vitest run"
   },
   "dependencies": {
     "@google/genai": "3.7.0",
+    "catalog-search": "file:../../packages/catalog-search",
     "fastify": "5.12.8",
     "mongodb": "7.9.1",
     "pino": "10.4.0"
   },
   "devDependencies": {
     "@types/node": "22.20.7",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
   }
 }

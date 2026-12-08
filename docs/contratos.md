@@ -264,7 +264,7 @@ Mensajes persistentes (`deliveryMode: 2`), `contentType: application/json`:
 
 ## HTTP — recomendador (interno, `red_back`)
 
-Base: `http://recomendador:8000`. Solo lo llama el gateway.
+Base: `http://recomendador:8000`. Lo llaman el gateway y las herramientas `get_recommendations` y `get_similar` del chat de `asistente-ia`.
 
 | Método y ruta | Respuesta |
 |---|---|
@@ -277,18 +277,18 @@ Los dos responden `503 {"detail": "..."}` mientras no hay modelo cargado y `422`
 - `score`: en las recomendaciones, `α·svd + β·contenido + γ·calidad` con cada componente normalizado a [0, 1] entre los candidatos del usuario; en los similares, `w_sim·coseno + w_q·WR_normalizado`. Pesos en `docker-compose.yml`.
 - **Orden de las recomendaciones:** no es el de `score`. Los 100 mejores candidatos por `score` se reordenan con **MMR** (Maximal Marginal Relevance): en cada paso entra el que maximiza `λ·score − (1−λ)·máx_coseno_TF-IDF` con lo ya elegido (`MMR_LAMBDA`, default 0,7; con 1 no se reordena). La lista arranca "sembrada" con el top 10 global por WR, como si ya lo contuviera: esas películas quedan para la fila "Mejor valoradas" y lo que se les parece paga la penalización (detalle y medición en [`docs/evaluacion.md`](evaluacion.md)). El usuario sin reseñas recibe el top por WR reordenado con MMR, sin siembra.
 - **Similares:** el top 20 por `score` entre los 100 vecinos más cercanos, con como máximo `SIMILAR_MAX_PER_GROUP` (default 3) películas de una misma saga o de un mismo director. La saga sale del título (hasta el subtítulo y sin número de secuela: *The Godfather: Part II* → `the godfather`); es una heurística, el dataset no trae sagas.
-- `reason` (solo en las recomendaciones): se elige al precalcular, según qué componente subió más a la película por encima de la media de los candidatos del usuario (`α·svd`, `β·contenido` o `γ·calidad`) y qué comparte con las películas que el usuario puntuó alto. "Referencia" es una película que puntuó 4–5 (o, si no tiene, a partir de su propia media) con coseno ≥ 0,1 con la recomendada.
+- `reason` (solo en las recomendaciones): se elige al precalcular, **primero por los vínculos de contenido** con las películas que el usuario puntuó alto (4–5 o, si no tiene, desde su propia media), sin importar los pesos. Se evalúa en este orden y gana la primera regla que se cumple:
 
-  | `type` | Campos extra | Cuándo |
-  |---|---|---|
-  | `gustos_parecidos` | — | Domina el SVD |
-  | `mismo_director` | `movieId`, `director` | Domina el contenido y una referencia comparte director (la más parecida que lo comparta) |
-  | `mismo_actor` | `movieId`, `actor` | Domina el contenido, ninguna referencia comparte director y una comparte actor |
-  | `porque_te_gusto` | `movieId` | Domina el contenido y la referencia más parecida no comparte director ni actor |
-  | `joya_poco_vista` | `movieId` | La película no tiene reseñas válidas (el SVD no la conoce), el contenido aporta más que la calidad y hay referencia |
-  | `popular` | — | Domina la calidad, no hay referencia, o el usuario no tiene reseñas |
+  | Orden | `type` | Campos extra | Cuándo |
+  |---:|---|---|---|
+  | 1 | `mismo_director` | `movieId`, `director` | Comparte director con una película que le gustó (la más parecida que lo comparta) |
+  | 2 | `mismo_actor` | `movieId`, `actor` | Comparte uno de los 3 actores principales con una película que le gustó |
+  | 3 | `porque_te_gusto` | `movieId` | Una película que le gustó tiene coseno TF-IDF ≥ 0,1 con la recomendada (la más parecida) |
+  | 4 | `joya_poco_vista` | — | Sin vínculo de contenido y sin reseñas válidas (el SVD no la conoce) |
+  | 5 | `gustos_parecidos` | — | Sin vínculo de contenido, y la parte del SVD (`α·svd`) es la que más la subió por encima de la media de los candidatos del usuario |
+  | 6 | `popular` | — | Ninguna de las anteriores, o el usuario no tiene reseñas |
 
-  `movieId` es la referencia. El gateway le agrega su `title` (`null` si ya no existe).
+  `movieId` es la película que le gustó. El gateway le agrega su `title` (`null` si ya no existe). "Gustos parecidos" va al final a propósito: en este dataset el SVD no supera al baseline de sesgos ([`docs/evaluacion.md`](evaluacion.md)), así que solo explica lo que ningún vínculo de contenido explica.
 
 ## Mongo — caché de traducciones (`translations`)
 
@@ -300,15 +300,19 @@ La escribe y la lee solo `asistente-ia`. Un documento por texto e idioma:
   "lang": "es",
   "sourceHash": "<sha256 en hexadecimal del texto original>",
   "text": "<traducción>",
+  "provider": "gemini",
   "model": "gemini-3.5-flash-lite",
   "translatedAt": "<fecha>"
 }
 ```
 
+- `provider`: `gemini` u `ollama` (el modelo local de respaldo); `model`, el nombre del modelo de ese proveedor. Las entradas anteriores al respaldo no tienen `provider` y se toman como de `gemini`.
+- **Política de las entradas de `ollama`:** se sirven solo cuando Gemini no puede traducir. Mientras Gemini responde cuentan como faltantes: se traducen con Gemini y el upsert las reemplaza.
+
 - **Índice único** `key_1_lang_1_unique`: `{ key: 1, lang: 1 }`. Lo crea `asistente-ia` al conectarse.
 - Solo se guardan traducciones que pasaron la validación (ver abajo). Al arrancar, `asistente-ia` lee los originales (`plot`, `fullplot`, `comment`) y borra las entradas que no la pasan, por ejemplo las que son el original sin traducir. Informa en el log cuántas revisó y borró, y por qué motivo.
 - Una entrada es válida solo si su `sourceHash` coincide con el hash del texto actual; si no, se vuelve a traducir y se reemplaza (upsert por `{ key, lang }`).
-- Formato de `key`: `movie:<id>:plot`, `movie:<id>:fullplot` o `review:<id>:comment` (`<id>`: ObjectId en hexadecimal).
+- Formato de `key`: `movie:<id>:plot`, `movie:<id>:fullplot` o `review:<id>:comment` (`<id>`: ObjectId en hexadecimal). El modelo local guarda la sinopsis breve que traduce en lugar de un `fullplot` largo bajo su propia clave `movie:<id>:plot`.
 
 ## HTTP — asistente-ia (interno, `red_back`)
 
@@ -317,14 +321,89 @@ Base: `http://asistente-ia:3100`. Solo lo llama el gateway.
 | Método y ruta | Respuesta |
 |---|---|
 | `GET /health` | `200 {"status": "ok"}` desde que arranca el servidor |
-| `POST /translate` | Cuerpo `{"lang", "items": [{"key", "text"}]}`. `200 {"items": [{"key", "text", "cached"}]}` |
+| `POST /translate` | Cuerpo `{"lang", "items": [{"key", "text"}]}`. `200 {"items": [{"key", "text", "cached", "provider", "sourceKey"?}]}` |
+| `POST /chat` | Asistente cinéfilo, ver [abajo](#post-chat-asistente-cinéfilo). `200` con NDJSON |
 
 - `lang`: `es`, `pt`, `fr` o `it` (los originales están en inglés). `items`: de 1 a 25, `key` de hasta 200 caracteres y `text` de 1 a 10 000. Un cuerpo inválido responde `400`.
+- `provider`: `gemini` u `ollama`, quién hizo la traducción (también cuando sale de la caché). `sourceKey`: solo cuando se tradujo otro texto en lugar del de `key`; hoy, `movie:<id>:plot` en lugar de un `fullplot` largo (ver [Respaldo local](#respaldo-local-ollama)).
 - Las claves con traducción vigente en `translations` salen de la caché (`cached: true`). Un texto que ya está en el idioma pedido (por ejemplo, una reseña nueva escrita en español) no se envía al LLM.
 - Las demás van al LLM (`cached: false`): cada texto de más de 800 caracteres (en general el `fullplot`) en una solicitud propia, y todos los cortos juntos en **una sola** solicitud. Salida acotada a 16 384 tokens; si el modelo la corta, se registra en el log.
 - **Validación** de cada traducción antes de mostrarla o guardarla. Se rechaza si falta, si es el original (mismas palabras, sin contar puntuación ni mayúsculas), si en un texto de más de 20 palabras comparte más del 60% de las palabras del original, o si sus palabras frecuentes indican otro idioma.
 - Una traducción rechazada se reintenta **una vez**, sola y con una consigna que avisa que volvió sin traducir (con temperatura 0,4: a temperatura 0 la misma entrada da la misma respuesta). Si vuelve a fallar, la clave **no aparece** en la respuesta: el cliente muestra el original sin la etiqueta de IA y se intenta de nuevo en la próxima llamada. Las claves repetidas se responden una vez.
-- `503 {"error": "translation_unavailable", "reason", "message"}` cuando hay algo que traducir y no se puede: `reason` es `no_api_key` (falta `LLM_API_KEY`), `quota_exhausted` (cupo diario agotado), `rate_limited` (el límite por minuto siguió rechazando la solicitud hasta agotar el tiempo disponible), `llm_unavailable` (la API falla, no responde en ~50 s o no devolvió ninguna traducción válida) o `mongo_unavailable`. Sin clave, lo que ya está en caché se sigue sirviendo con `200`.
+- Si Gemini no traduce nada (sin clave, cupo, límite por minuto o API caída), traduce el modelo local cuando corresponde (ver [Respaldo local](#respaldo-local-ollama)).
+- `503 {"error": "translation_unavailable", "reason", "message"}` cuando hay algo que traducir y no se puede: `reason` es `no_api_key` (falta `LLM_API_KEY`), `quota_exhausted` (cupo diario agotado), `rate_limited` (el límite por minuto siguió rechazando la solicitud hasta agotar el tiempo disponible), `llm_unavailable` (la API falla, no responde en ~50 s o no devolvió ninguna traducción válida), `local_model_loading` (Gemini falló y el modelo local todavía se está descargando) o `mongo_unavailable`. Con el respaldo desactivado o Ollama sin responder, el motivo es el de Gemini. Lo que ya está en caché se sigue sirviendo con `200`.
+
+### `POST /chat`: asistente cinéfilo
+
+Cuerpo (`400` si no cumple):
+
+```json
+{
+  "messages": [
+    { "role": "user", "content": "¿Qué tienen en común Inception e Interstellar?" }
+  ],
+  "userId": "usr_0003",
+  "movieId": "573a13a3f29313caabd0e371"
+}
+```
+
+- `messages`: de 1 a 10 turnos (`role`: `user` o `assistant`; `content` de 1 a 1000 caracteres). El último es la pregunta. El servidor no guarda estado: el historial lo manda la interfaz en cada mensaje.
+- `userId` (opcional, `usr_NNNN`): el usuario elegido en la interfaz. Solo para él funcionan `get_user_history` y `get_recommendations`.
+- `movieId` (opcional): la ficha abierta. "Esta película" se refiere a ella.
+
+El usuario y la película (con su nombre y título, leídos de Mongo) se agregan a las instrucciones del sistema ([`prompts/chat.md`](../services/asistente-ia/prompts/chat.md)).
+
+**Rondas.** Usa *function calling* de Gemini: el modelo decide qué herramientas pedir y `asistente-ia` las ejecuta. Como máximo **3 rondas de herramientas** por mensaje (cada ronda es una solicitud a Gemini, con todas las herramientas que pidió juntas, hasta 6). Si después de la tercera sigue pidiendo, una última solicitud sin herramientas (`functionCallingConfig.mode: NONE`) lo obliga a responder con lo que tiene. Un mensaje cuesta entre **1 y 4 solicitudes**. Todas comparten el presupuesto de ~50 s y la cola del cliente de Gemini (una solicitud a la vez, separadas `LLM_MIN_INTERVAL_MS`).
+
+**Herramientas** (declaraciones en [`prompts/chat-tools.json`](../services/asistente-ia/prompts/chat-tools.json)). Solo leen. Un problema (id inválido, usuario ajeno, recomendador caído) vuelve al modelo como `{ "error": "..." }`, no corta la conversación.
+
+| Herramienta | Devuelve |
+|---|---|
+| `search_movies({ query?, genre?, year_from?, year_to?, director?, actor?, limit })` | `{ total, movies: [{ id, title, year, genres, directors, cast (4), imdbRating, plot }] }`, hasta 15 (default 8). Misma relevancia que la búsqueda del gateway ([Búsqueda del catálogo](#búsqueda-del-catálogo)), más los filtros, que se cumplen todos. `genre` es un `enum` con los géneros del catálogo. Sin ningún criterio, `error` |
+| `get_movie({ id })` | La ficha (`title`, `year`, `runtime`, `rated`, `genres`, `directors`, `writers`, `cast`, `countries`, `languages`, `released`, `awards`, `imdbRating`, `imdbVotes`, `metacritic`, `plot`, `fullplot` hasta 1500 caracteres) y `reviews: { count, averageRating, representative }`: las reseñas con comentario y nota de mejor, del medio y de peor nota (comentarios hasta 300 caracteres) |
+| `get_person({ name })` | `{ matchedNames, total, movies: [{ id, title, year, roles: ["director" \| "cast"], imdbRating }] }`: las 25 más votadas donde el nombre (subcadena, al menos 3 letras) aparece en `directors` o `cast`, ordenadas por año |
+| `get_user_history({ user_id })` | `{ userId, userName, total, reviews: [{ movieId, title, year, genres, rating, comment }] }`: hasta 30, de mejor a peor nota y, a igual nota, las más recientes. `error` si `user_id` no es el `userId` del cuerpo |
+| `get_recommendations({ user_id })` | `{ recommendations: [{ id, title, year, genres, imdbRating, reason: { type, becauseOf?, director?, actor? } }] }`: el top 10 del recomendador con el motivo y el título de la película de referencia. Mismo control de usuario |
+| `get_similar({ movie_id })` | `{ similar: [{ id, title, year, genres, imdbRating }] }`: 10 similares del recomendador |
+
+Nunca devuelven `user_email`.
+
+**Películas en la respuesta.** Cada película del catálogo que el modelo menciona va como `[[movie:<id>|Título]]`. Antes de responder, todos los `id` se buscan en `movies` con una sola consulta `$in`: los que existen quedan (en minúscula) y los inexistentes o mal formados se reemplazan por el título en texto plano.
+
+**Respuesta: NDJSON** (`application/x-ndjson`, una línea JSON por evento), para que la interfaz muestre qué está haciendo:
+
+```
+{"type":"tool","name":"get_person"}
+{"type":"reply","reply":"…[[movie:573a1398f29313caabceb2b3|My Neighbor Totoro]]…","movies":[{"id":"573a1398f29313caabceb2b3","title":"My Neighbor Totoro","year":1988,"poster":"https://…"}],"toolsUsed":["get_person"]}
+```
+
+- `tool`: una por herramienta, cuando empieza a ejecutarse.
+- `provider`: `{"type": "provider", "provider": "ollama"}`, una vez, cuando Gemini no pudo responder y contesta el modelo local (ver [Respaldo local](#respaldo-local-ollama)). Puede llegar después de líneas `tool` de Gemini.
+- `reply`: la última línea. `movies`: las mencionadas que existen, en orden de aparición y sin repetir. `toolsUsed`: los nombres, sin repetir. `provider`: `gemini` u `ollama`.
+- **Errores:** si el modelo falla antes de la primera línea, `503 {"error": "chat_unavailable", "reason", "message"}`, con los mismos `reason` que `/translate` (`no_api_key`, `quota_exhausted`, `rate_limited`, `llm_unavailable`, `local_model_loading`, `mongo_unavailable`). Si falla después (el `200` ya se envió), la última línea es `{"type": "error", "error": "chat_unavailable", "reason", "message"}`. Una respuesta vacía del modelo cuenta como `llm_unavailable`.
+
+### Respaldo local (Ollama)
+
+Los servicios `ollama` y `ollama-pull` son opcionales: están en el perfil de Compose `ollama`, desactivado por defecto (`COMPOSE_PROFILES=ollama` o `docker compose --profile ollama up`). Ningún servicio depende de ellos.
+
+Cuando Gemini falla con `no_api_key`, `quota_exhausted`, `rate_limited` o `llm_unavailable`, `asistente-ia` usa el modelo local si:
+
+1. `LLM_FALLBACK` es `ollama` (default; `none` lo desactiva), y
+2. `GET http://ollama:11434/api/tags` responde y lista `OLLAMA_MODEL` (un nombre sin tag se compara como `<nombre>:latest`).
+
+Si Ollama responde pero el modelo no está (`ollama-pull` lo sigue descargando): `503` con `reason: "local_model_loading"` y `message: "El modelo local se está descargando, probá en unos minutos."`. Si Ollama no responde, o el host `ollama` no resuelve porque el perfil está apagado: el `503` con el motivo de Gemini (nunca `local_model_loading`). Con el perfil apagado, `asistente-ia` lo avisa una sola vez en el log al arrancar; la resolución del host se guarda y se renueva en segundo plano cada 30 s, así que activar el perfil después no requiere reiniciarlo. Gemini y el modelo local comparten el presupuesto de ~50 s de la solicitud.
+
+Solicitudes a Ollama: `POST /api/chat` con `stream: false`, `keep_alive: "30m"`, `num_ctx: 4096`, una a la vez (cola propia del cliente).
+
+**Traducción.** Un texto por solicitud ([`prompts/translate-local.md`](../services/asistente-ia/prompts/translate-local.md), salida de hasta 600 tokens), en el orden recibido, hasta agotar el presupuesto; lo que no entra no aparece en la respuesta. Solo textos de hasta 800 caracteres: un `fullplot` más largo se reemplaza por el `plot` de la película (leído de Mongo; respuesta con `sourceKey`) y cualquier otro texto largo se omite. Misma validación que con Gemini, sin reintento. Se guarda con `provider: "ollama"`.
+
+**Chat (RAG simple).** Sin *function calling*: `asistente-ia` arma el contexto con las mismas herramientas y hace **una** solicitud ([`prompts/chat-local.md`](../services/asistente-ia/prompts/chat-local.md), salida de hasta 450 tokens), con los últimos 6 turnos y el contexto junto a la pregunta.
+
+- `search_movies` con lo que reconoce del último mensaje: géneros (en español), años o décadas, texto entre comillas o con mayúsculas (títulos, nombres) y hasta 6 palabras de 5 letras o más. Sin nada reconocible, las más votadas. Hasta 12 películas, sin la ficha abierta.
+- Con `movieId`: `get_movie` y los 6 primeros de `get_similar` (con `plot` y `directors` leídos de Mongo).
+- Con `userId`: `get_user_history` (las 10 mejor calificadas).
+
+Las líneas `tool` del NDJSON se emiten igual, una por herramienta. Antes de validar los `[[movie:…]]`, un enlace con un solo corchete de cada lado se completa; después, cada enlace válido lleva el título del catálogo.
 
 ## HTTP — gateway (público, vía Nginx del frontend)
 
@@ -340,6 +419,7 @@ Base: `http://asistente-ia:3100`. Solo lo llama el gateway.
 | `GET /api/recommendations/user/:userId?limit=` | `200 [<ítem>]` con `reason` (`limit` 1–20, default 20); `404 {"error": "not_found"}` si el usuario no existe |
 | `GET /api/movies/:id/similar?limit=` | `200 [<ítem>]` sin `reason` (`limit` 1–20, default 12); `404 {"error": "not_found"}` si la película no existe |
 | `POST /api/translate` | Cuerpo `{"lang", "keys": ["movie:<id>:fullplot", "review:<id>:comment", ...]}` (`lang`: `es`, `pt`, `fr` o `it`; de 1 a 25 claves con el formato de [`translations`](#mongo--caché-de-traducciones-translations)). El gateway lee los textos de Mongo (las claves sin texto se omiten) y los envía a `asistente-ia`. `200 {"items": [{"key", "text", "cached"}]}`, `400` si el cuerpo es inválido, `503` con el cuerpo de `asistente-ia` si este no puede traducir, `503 {"error": "translation_unavailable", "reason": "service_unavailable"}` si no responde y `503 {"error": "mongo_unavailable"}`. Funciona en cualquier fase |
+| `POST /api/chat` | Ver [Chat](#chat-post-apichat). Solo con la fase `listo` |
 | `GET /api/audit/summary` | `200` con el documento `audit_summary` (sin `_id`); `404 {"error": "no_summary"}` si todavía no hay |
 | `GET /api/audit/records?rule=&entity=&page=&pageSize=` | `200 {"items": [<audit_log>], "page", "pageSize", "total"}`, ordenado por `_id`. `rule` y `entity` son opcionales; `page` ≥ 1 (default 1); `pageSize` 1–50 (default 50). Un valor inválido responde `400` |
 
@@ -359,6 +439,15 @@ Cada ítem completa la respuesta del recomendador con **una sola** consulta `$in
 
 Las dos rutas devuelven el header `Server-Timing` con `recommender`, `mongo` y `total` (ms). Si falla la consulta a Mongo responden `503 {"error": "mongo_unavailable"}`.
 
+### Chat (`POST /api/chat`)
+
+Valida el cuerpo, aplica un límite por cliente y reenvía el stream NDJSON de [`asistente-ia`](#post-chat-asistente-cinéfilo) tal cual (con `X-Accel-Buffering: no`, para que Nginx pase cada línea apenas llega).
+
+- **Mismo cuerpo que `POST /chat`.** `400 {"error": "invalid_chat", "message"}` si no hay entre 1 y 10 mensajes, si alguno no tiene `role` `user`/`assistant` o su texto (sin espacios en los extremos) no tiene entre 1 y 1000 caracteres, si el último no es del usuario, si `userId` está fuera de `usr_0001`–`usr_2000` o si `movieId` no es una película existente. Los textos se reenvían sin los espacios de los extremos.
+- **Fase:** `503 {"error": "not_ready", "message", "phase"}` mientras la fase no es `listo`: el chat no compite por el cupo de Gemini con la imputación del agente.
+- **Límite por cliente:** `CHAT_MAX_PER_MINUTE` mensajes (default 8) por minuto y dirección IP, en ventana deslizante. La IP sale de `X-Real-IP`, que pone Nginx (la del socket es siempre la de Nginx). Al superarlo: `429 {"error": "too_many_requests", "message", "retryAfter"}` con el header `Retry-After` (segundos). Los mensajes inválidos no cuentan.
+- **Errores de `asistente-ia`:** su `503` se reenvía con el mismo cuerpo; si no responde, `503 {"error": "chat_unavailable", "reason": "service_unavailable"}`. Timeout: 55 s.
+
 ### Búsqueda del catálogo
 
 `search` es un solo texto que se busca, sin distinguir mayúsculas y como subcadena literal (los caracteres especiales no tienen significado), en `title`, `directors`, `cast` y `genres`; si son 4 dígitos, también coincide con `year`.
@@ -366,7 +455,9 @@ Las dos rutas devuelven el header `Server-Timing` con `recommender`, `mongo` y `
 - **Orden:** primero las coincidencias en el título, después en director o reparto, después en género o año; dentro de cada grupo, por `imdb.votes` descendente (y `_id`).
 - **Motivo:** cada ítem que no coincidió por el título trae `match: { "field": "director" | "cast" | "genre" | "year", "value": "Christopher Nolan" }` (el primer director, actor, género o año que coincidió).
 
-**Enfoque: índice en memoria en el gateway.** Al conectarse a Mongo, el gateway lee de `movies` solo los campos que se buscan o se devuelven (unos pocos MB para ~19 mil películas) y resuelve cada búsqueda recorriéndolos en memoria.
+**Enfoque: índice en memoria.** La lógica está en el paquete [`packages/catalog-search`](../packages/catalog-search), que comparten el gateway y la herramienta `search_movies` del chat (cada uno con su propio índice). En el paquete, además del texto, hay filtros por género (exacto, sin distinguir mayúsculas), rango de años, director y actor (subcadenas); el gateway usa solo el de género.
+
+**Índice en el gateway.** Al conectarse a Mongo, el gateway lee de `movies` solo los campos que se buscan o se devuelven (unos pocos MB para ~19 mil películas) y resuelve cada búsqueda recorriéndolos en memoria.
 
 - Un `$or` de expresiones regulares sin ancla y sin distinguir mayúsculas no puede aprovechar índices B-tree: medido en Mongo, con el orden por relevancia calculado en una agregación, tardaba de 105 a 445 ms por consulta (recorre los documentos completos, con `fullplot`, `tomatoes`, etc.).
 - Un índice de texto no encuentra subcadenas (`matri`), no exige todas las palabras (`tom hanks` traería cualquier "tom") y ordena por su propio puntaje, no por el criterio de arriba.

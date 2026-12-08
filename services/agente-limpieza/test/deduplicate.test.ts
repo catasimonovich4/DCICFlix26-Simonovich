@@ -1,7 +1,7 @@
 import { ObjectId } from 'mongodb';
 import { describe, expect, it } from 'vitest';
 import { deduplicateMovies, duplicateKey, normalizeTitle, pickWinner, planMerges } from '../src/rules/movies/deduplicate.js';
-import { auditLog, fakeDb, movie } from './helpers.js';
+import { auditLog, fakeDb, movie, review } from './helpers.js';
 
 describe('normalizeTitle', () => {
   it.each([
@@ -112,6 +112,55 @@ describe('deduplicateMovies', () => {
     ]);
     expect(audit.counts.get('movie_deduplicated')).toBe(1);
     expect(audit.counts.get('title_from_duplicate')).toBe(1);
+  });
+
+  describe('a user who voted for two copies of a new merge', () => {
+    const base = { title: 'Heat', year: 1995, directors: ['Michael Mann'] };
+    const winner = () => movie({ ...base, plot: 'A heist.' });
+
+    it('on a forced run keeps only the newest vote before moving the reviews, and audits it', async () => {
+      const kept = winner();
+      const copy = movie(base);
+      const older = review({ movie_id: kept._id, user_id: 'usr_0001', rating: 2, date: new Date('2015-01-01') });
+      const newer = review({ movie_id: copy._id, user_id: 'usr_0001', rating: 5, date: new Date('2016-01-01') });
+      const alone = review({ movie_id: copy._id, user_id: 'usr_0002', rating: 4, date: new Date('2014-01-01') });
+      const { db, writes } = fakeDb({
+        indexes: ['movie_id_1_user_id_1_unique'],
+        find: [older, newer, alone],
+        aggregate: [{ _id: copy._id, n: 2 }],
+      });
+      const audit = auditLog(db);
+
+      const result = await deduplicateMovies(db, [kept, copy], audit);
+
+      expect(result.changes).toBe(2);
+      // The losing vote is deleted first, so moving the copy's reviews cannot hit the unique index.
+      expect(writes.get('reviews')).toEqual([
+        { deleteOne: { filter: { _id: older._id } } },
+        { updateMany: { filter: { movie_id: copy._id }, update: { $set: { movie_id: kept._id } } } },
+      ]);
+      expect(audit.counts.get('duplicate_vote_resolved')).toBe(1);
+      expect(audit.counts.get('movie_deduplicated')).toBe(1);
+    });
+
+    it('on the first run leaves them to the duplicate-vote step: there is no unique index yet', async () => {
+      const kept = winner();
+      const copy = movie(base);
+      const { db, writes } = fakeDb({
+        find: [
+          review({ movie_id: kept._id, user_id: 'usr_0001', date: new Date('2015-01-01') }),
+          review({ movie_id: copy._id, user_id: 'usr_0001', date: new Date('2016-01-01') }),
+        ],
+        aggregate: [{ _id: copy._id, n: 1 }],
+      });
+      const audit = auditLog(db);
+
+      expect((await deduplicateMovies(db, [kept, copy], audit)).changes).toBe(1);
+      expect(writes.get('reviews')).toEqual([
+        { updateMany: { filter: { movie_id: copy._id }, update: { $set: { movie_id: kept._id } } } },
+      ]);
+      expect(audit.counts.get('duplicate_vote_resolved')).toBeUndefined();
+    });
   });
 
   it('changes nothing on clean data', async () => {

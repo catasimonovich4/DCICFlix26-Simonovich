@@ -5,10 +5,10 @@ import { readSystemState, UNKNOWN_STATE } from './system-state.js';
 
 // Shapes of the recommender responses and of the enriched items (docs/contratos.md).
 type Reason =
-  | { type: 'porque_te_gusto' | 'joya_poco_vista'; movieId: string }
+  | { type: 'porque_te_gusto'; movieId: string }
   | { type: 'mismo_director'; movieId: string; director: string }
   | { type: 'mismo_actor'; movieId: string; actor: string }
-  | { type: 'gustos_parecidos' | 'popular' };
+  | { type: 'joya_poco_vista' | 'gustos_parecidos' | 'popular' };
 
 // The reasons that refer to a liked movie also carry its title.
 type EnrichedReason =

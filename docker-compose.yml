@@ -212,6 +212,7 @@ services:
       LLM_MODEL: ${LLM_MODEL:-gemini-3.5-flash-lite}
       LLM_MIN_INTERVAL_MS: ${LLM_MIN_INTERVAL_MS:-4000}
       # Local model that answers when Gemini cannot (no key, quota, outage); "none" turns it off.
+      # It only exists with the "ollama" profile; without it, Gemini failures answer 503.
       LLM_FALLBACK: ${LLM_FALLBACK:-ollama}
       OLLAMA_URL: http://ollama:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b}
@@ -219,7 +220,7 @@ services:
     networks:
       - red_back
       - red_datos
-    # No dependency on ollama: it asks whether the model is there on each fallback.
+    # No dependency on ollama (optional): it asks whether the model is there on each fallback.
     depends_on:
       mongo:
         condition: service_healthy
@@ -232,9 +233,12 @@ services:
       start_interval: 2s
     restart: unless-stopped
 
-  # Local LLM, the fallback of asistente-ia. Runs on CPU; red_back gives it the internet access
+  # Local LLM, the optional fallback of asistente-ia. Off by default: its image is ~3.5 GB and
+  # Compose pulls every image before starting. Turn it on with COMPOSE_PROFILES=ollama in .env or
+  # `docker compose --profile ollama up`. Runs on CPU; red_back gives it the internet access
   # ollama-pull needs. Nothing waits for it.
   ollama:
+    profiles: ["ollama"]
     image: ollama/ollama:0.40.21
     volumes:
       - ollama_data:/root/.ollama
@@ -253,6 +257,7 @@ services:
   # Downloads OLLAMA_MODEL into ollama_data in the background and exits; once it is there, a
   # later start only checks the manifest. No service depends on it finishing.
   ollama-pull:
+    profiles: ["ollama"]
     image: ollama/ollama:0.40.21
     entrypoint: ["sh", "-c"]
     command:

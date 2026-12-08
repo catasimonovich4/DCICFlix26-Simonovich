@@ -256,7 +256,7 @@ export interface ChatTurn {
   content: string;
 }
 
-export interface ChatRequest {
+interface ChatRequest {
   messages: ChatTurn[];
   userId?: string;
   movieId?: string;
@@ -269,14 +269,14 @@ export interface ChatMovie {
   poster: string | null;
 }
 
-export interface ChatReply {
+interface ChatReply {
   reply: string;
   movies: ChatMovie[];
   toolsUsed: string[];
   provider: LlmProvider;
 }
 
-export interface ChatProgress {
+interface ChatProgress {
   /** Each tool the assistant starts using. */
   onTool: (name: string) => void;
   /** The local model took over: its answers take longer. */

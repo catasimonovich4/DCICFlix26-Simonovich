@@ -19,7 +19,7 @@ function isNewer(a: ReviewDoc, b: ReviewDoc): boolean {
   return a._id.toHexString() > b._id.toHexString();
 }
 
-export interface DiscardedVote {
+interface DiscardedVote {
   review: ReviewDoc;
   kept: ReviewDoc;
 }

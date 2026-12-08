@@ -19,7 +19,7 @@ export type LocalStatus = 'ready' | 'loading' | 'down' | 'absent';
 const HOST_RECHECK_MS = 30_000;
 const UNRESOLVED_HOST = new Set(['ENOTFOUND', 'EAI_AGAIN']);
 
-export type LookupHost = (hostname: string) => Promise<unknown>;
+type LookupHost = (hostname: string) => Promise<unknown>;
 
 export interface LocalMessage {
   role: 'system' | 'user' | 'assistant';

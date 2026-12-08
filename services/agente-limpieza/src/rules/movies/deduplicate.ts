@@ -64,7 +64,7 @@ function titleQuality(title: string): number {
  * The best-written title among the copies: "The Cross of Iron" over "Cross of Iron" over
  * "cross of iron". On a tie the winner keeps its own title.
  */
-export function pickTitle(winner: MovieDoc, copies: MovieDoc[]): unknown {
+function pickTitle(winner: MovieDoc, copies: MovieDoc[]): unknown {
   let best = winner.title;
   for (const { title } of copies) {
     if (typeof title !== 'string') continue;
@@ -73,7 +73,7 @@ export function pickTitle(winner: MovieDoc, copies: MovieDoc[]): unknown {
   return best;
 }
 
-export interface MergePlan {
+interface MergePlan {
   winner: MovieDoc;
   losers: MovieDoc[];
   /** Title the winner ends up with (its own unless another copy has a better-written one). */

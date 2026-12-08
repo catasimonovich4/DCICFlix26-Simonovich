@@ -5,7 +5,7 @@ import { Header } from './Header';
 import { StartupProgress } from './startup';
 import { useSystemStatus } from './system-status';
 
-export function GatewayError() {
+function GatewayError() {
   const { error } = useSystemStatus();
   if (!error) return null;
   return (

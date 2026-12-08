@@ -391,7 +391,7 @@ Cuando Gemini falla con `no_api_key`, `quota_exhausted`, `rate_limited` o `llm_u
 1. `LLM_FALLBACK` es `ollama` (default; `none` lo desactiva), y
 2. `GET http://ollama:11434/api/tags` responde y lista `OLLAMA_MODEL` (un nombre sin tag se compara como `<nombre>:latest`).
 
-Si Ollama responde pero el modelo no está (`ollama-pull` lo sigue descargando): `503` con `reason: "local_model_loading"` y `message: "El modelo local se está descargando, probá en unos minutos."`. Si Ollama no responde, o el host `ollama` no resuelve porque el perfil está apagado: el `503` con el motivo de Gemini (nunca `local_model_loading`). Con el perfil apagado, `asistente-ia` lo avisa una sola vez en el log al arrancar. Gemini y el modelo local comparten el presupuesto de ~50 s de la solicitud.
+Si Ollama responde pero el modelo no está (`ollama-pull` lo sigue descargando): `503` con `reason: "local_model_loading"` y `message: "El modelo local se está descargando, probá en unos minutos."`. Si Ollama no responde, o el host `ollama` no resuelve porque el perfil está apagado: el `503` con el motivo de Gemini (nunca `local_model_loading`). Con el perfil apagado, `asistente-ia` lo avisa una sola vez en el log al arrancar; la resolución del host se guarda y se renueva en segundo plano cada 30 s, así que activar el perfil después no requiere reiniciarlo. Gemini y el modelo local comparten el presupuesto de ~50 s de la solicitud.
 
 Solicitudes a Ollama: `POST /api/chat` con `stream: false`, `keep_alive: "30m"`, `num_ctx: 4096`, una a la vez (cola propia del cliente).
 

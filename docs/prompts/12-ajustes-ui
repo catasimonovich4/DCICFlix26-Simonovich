@@ -1,0 +1,36 @@
+# Prompt 12 — Ajustes de UI tras el rediseño y diagnóstico de la traducción
+
+Leé `CLAUDE.md` antes de empezar. Seguí las reglas de "Flujo de Git" y "Cupo del LLM". Rama: `fix/ajustes-ui`, creada desde `develop` actualizado (o desde `feat/diseno-ui` si todavía no está mergeada). **No uses `down -v`. Como máximo 2 solicitudes a Gemini.**
+
+## 1. Welcome page (`/`)
+- **Selector de usuario:** al abrir el desplegable se rompe el scroll de la página, y el chip "Sistema listo" queda encima de la lista. El desplegable tiene que abrirse **por encima** del resto (portal o `z-index` correcto), con scroll propio dentro de la lista, sin bloquear ni desplazar la página y sin superponerse con el chip. Se cierra con Esc o con un clic afuera.
+- **Altura:** en pantallas chicas (por ejemplo, 1366×768 y 1280×720) aparece un scroll innecesario. La welcome tiene que entrar en una sola pantalla (`min-height: 100dvh`, sin desbordes del mosaico de fondo ni del pie). Solo se permite scroll si de verdad no entra, por ejemplo en mobile.
+- **Nuevo texto** (menos centrado en la IA):
+  - Tagline: **"Tu próxima película te está esperando"**
+  - Descripción: **"Explorá casi 20.000 títulos, descubrí recomendaciones pensadas para vos y compartí tu opinión con la comunidad."**
+
+## 2. Carrusel del héroe en `/explorar`
+Al pasar a la siguiente película, el carrusel se desalinea: la tarjeta activa se corre, las tarjetas quedan cortadas de forma irregular a la derecha y el contador no coincide con lo que se ve.
+- Corregí el desplazamiento para que la **tarjeta activa siempre quede en la misma posición** (por ejemplo, la primera visible), con transición suave, y para que el héroe de la izquierda cambie en sincronía con ella.
+- Flechas y contador consistentes, con un comportamiento definido en los extremos (circular o deshabilitado).
+- Funciona con teclado, con *swipe* en mobile y al cambiar el tamaño de la ventana.
+
+## 3. Textos justificados
+La sinopsis del héroe, la de la ficha y los comentarios de las reseñas van con `text-align: justify` y `hyphens: auto`, con el atributo `lang` correcto en cada bloque (`en` en el original y el idioma de destino en lo traducido), para que la separación en sílabas funcione y no queden huecos grandes entre palabras. Las líneas finales de cada párrafo, alineadas a la izquierda.
+
+## 4. Diagnóstico de la traducción
+En la ficha de *Kill Bill: Vol. 2*, con Français, aparece "Traducción no disponible en este momento".
+1. Revisá `docker compose logs asistente-ia --tail 100` y el `503` del gateway para identificar el motivo: `no_api_key`, 429 por minuto, cupo diario agotado, error del modelo, timeout u otro.
+2. Según la causa:
+   - **El contenedor quedó sin la clave** (por ejemplo, porque se recreó con `--env-file /dev/null` o `NUL` para una prueba): recrealo con `docker compose up -d asistente-ia` para que vuelva a leer el `.env`. En los reportes futuros, avisá siempre si dejás algún contenedor levantado sin la clave.
+   - **Cupo diario agotado:** reportalo con el detalle del error. No hay nada que corregir en el código si la interfaz ya muestra el original.
+   - **Error de código:** corregilo.
+3. **Mejora:** el mensaje de la interfaz tiene que distinguir los casos, con frases como "Traducción no disponible: falta configurar la clave del LLM", "Se alcanzó el límite diario de traducciones, probá más tarde" o "Traducción no disponible en este momento". El gateway devuelve el motivo y la interfaz lo muestra.
+
+## 5. Verificación que tenés que hacer y reportarme
+1. Capturas a 1920×1080, 1366×768 y 390 px (mobile) de la welcome con el desplegable de usuario abierto.
+2. El carrusel recorriendo las 7 películas hacia adelante y hacia atrás, sin desalinearse.
+3. Los textos justificados en la ficha y en el héroe.
+4. La causa de la falla de traducción, qué hiciste y una prueba que funcione (como máximo 2 solicitudes).
+5. `verify-isolation.sh` y `verify-clean.sh` dan PASS, y `test-all.sh` también, si existe.
+6. Push de la rama, lista de commits y descripción sugerida para el PR hacia `develop`.

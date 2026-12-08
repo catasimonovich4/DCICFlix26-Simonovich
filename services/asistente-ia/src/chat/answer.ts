@@ -6,7 +6,7 @@ import { chat, type ChatModel, type ChatReply, type ChatRequest } from './chat.j
 import { localChat } from './local-chat.js';
 import type { ToolDeps } from './tools.js';
 
-export interface AnswerDeps extends ToolDeps {
+interface AnswerDeps extends ToolDeps {
   /** Gemini; null without LLM_API_KEY. */
   model: ChatModel | null;
   /** Ollama; null with LLM_FALLBACK=none. */

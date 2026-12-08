@@ -187,7 +187,7 @@ export function Pagination({ page, total, pageSize, onChange }: {
 }
 
 /** Up to two initials of a name ("Nathan Perez" → "NP"); "?" when there is nothing usable. */
-export function initials(name: string): string {
+function initials(name: string): string {
   const letters = name
     .split(/[\s._-]+/)
     .filter((part) => /^\p{L}/u.test(part))

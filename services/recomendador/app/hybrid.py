@@ -97,28 +97,27 @@ def popular(content: Content, mmr_lambda: float, limit: int = TOP_RECOMMENDATION
 
 
 def choose_reason(
-    content: Content, row: int, reviewed: bool, references: np.ndarray, svd: float, similarity: float, quality: float
+    content: Content, row: int, reviewed: bool, liked: np.ndarray, close: int, svd: float, similarity: float, quality: float
 ) -> dict:
-    """Picks the explanation from the part that lifted the movie most and what it shares with the
-    liked movies in `references` (most similar first). See `reason` in docs/contratos.md."""
-    if not reviewed:
-        # Nobody reviewed it, so the SVD knows nothing of it: it came by content or by quality.
-        if similarity > quality and references.size:
-            return {"type": "joya_poco_vista", "movieId": content.movie_ids[references[0]]}
-        return {"type": "popular"}
-    if svd >= max(similarity, quality):
-        return {"type": "gustos_parecidos"}
-    if similarity <= quality or references.size == 0:
-        return {"type": "popular"}
-    for ref in references:
+    """Picks the explanation, content links first: `liked` holds the movies the user rated high, most
+    similar first, and the first `close` of them reach the reason threshold. The SVD only explains a
+    movie with no content link, since in this dataset it learns little beyond popularity. See
+    `reason` in docs/contratos.md."""
+    for ref in liked:
         shared = [name for name in content.directors[row] if name in content.directors[ref]]
         if shared:
             return {"type": "mismo_director", "movieId": content.movie_ids[ref], "director": shared[0]}
-    for ref in references:
+    for ref in liked:
         shared = [name for name in content.cast[row] if name in content.cast[ref]]
         if shared:
             return {"type": "mismo_actor", "movieId": content.movie_ids[ref], "actor": shared[0]}
-    return {"type": "porque_te_gusto", "movieId": content.movie_ids[references[0]]}
+    if close:
+        return {"type": "porque_te_gusto", "movieId": content.movie_ids[liked[0]]}
+    if not reviewed:
+        return {"type": "joya_poco_vista"}
+    if svd >= max(similarity, quality):
+        return {"type": "gustos_parecidos"}
+    return {"type": "popular"}
 
 
 def recommend(
@@ -172,8 +171,10 @@ def recommend(
     items = []
     for col, row in enumerate(best):
         sims = liked_similarity[:, col]
-        close = np.flatnonzero(sims >= _MIN_REASON_SIMILARITY)
-        references = liked[close[np.argsort(-sims[close], kind="stable")]]
-        reason = choose_reason(content, int(row), bool(collaborative.reviewed[row]), references, *lift[col])
+        by_similarity = np.argsort(-sims, kind="stable")
+        close = int((sims >= _MIN_REASON_SIMILARITY).sum())
+        reason = choose_reason(
+            content, int(row), bool(collaborative.reviewed[row]), liked[by_similarity], close, *lift[col]
+        )
         items.append({"movieId": content.movie_ids[row], "score": round(float(score[order[col]]), 4), "reason": reason})
     return items

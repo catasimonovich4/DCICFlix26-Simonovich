@@ -21,7 +21,7 @@ export interface SourceItem {
   text: string;
 }
 
-export interface TranslatedItem {
+interface TranslatedItem {
   key: string;
   text: string;
   cached: boolean;
@@ -46,7 +46,7 @@ export interface TranslationModel {
   generateJson(systemInstruction: string, input: string, schema: unknown, temperature?: number): Promise<JsonResponse>;
 }
 
-export interface TranslateDeps {
+interface TranslateDeps {
   db: Db | null;
   /** Gemini; null without LLM_API_KEY. */
   client: TranslationModel | null;

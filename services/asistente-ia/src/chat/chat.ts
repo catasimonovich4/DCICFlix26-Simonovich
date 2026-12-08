@@ -44,7 +44,7 @@ export interface ChatModel {
   converse(request: ToolRequest, deadline: number): Promise<ModelTurn>;
 }
 
-export interface ChatDeps extends ToolDeps {
+interface ChatDeps extends ToolDeps {
   model: ChatModel;
 }
 

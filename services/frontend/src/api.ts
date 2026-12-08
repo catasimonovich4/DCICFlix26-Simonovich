@@ -165,10 +165,10 @@ export interface UserSummary {
 
 /** Why a movie is recommended; `movieId` and `title` are the liked movie it is explained by (docs/contratos.md). */
 export type Reason =
-  | { type: 'porque_te_gusto' | 'joya_poco_vista'; movieId: string; title: string | null }
+  | { type: 'porque_te_gusto'; movieId: string; title: string | null }
   | { type: 'mismo_director'; movieId: string; title: string | null; director: string }
   | { type: 'mismo_actor'; movieId: string; title: string | null; actor: string }
-  | { type: 'gustos_parecidos' | 'popular' };
+  | { type: 'joya_poco_vista' | 'gustos_parecidos' | 'popular' };
 
 export interface RecommendedMovie {
   movieId: string;
@@ -256,7 +256,7 @@ export interface ChatTurn {
   content: string;
 }
 
-export interface ChatRequest {
+interface ChatRequest {
   messages: ChatTurn[];
   userId?: string;
   movieId?: string;
@@ -269,14 +269,14 @@ export interface ChatMovie {
   poster: string | null;
 }
 
-export interface ChatReply {
+interface ChatReply {
   reply: string;
   movies: ChatMovie[];
   toolsUsed: string[];
   provider: LlmProvider;
 }
 
-export interface ChatProgress {
+interface ChatProgress {
   /** Each tool the assistant starts using. */
   onTool: (name: string) => void;
   /** The local model took over: its answers take longer. */

@@ -40,12 +40,11 @@ describe('GET /api/recommendations/user/:userId', () => {
     [{ type: 'porque_te_gusto', movieId: LIKED }],
     [{ type: 'mismo_director', movieId: LIKED, director: 'Martin Scorsese' }],
     [{ type: 'mismo_actor', movieId: LIKED, actor: 'Robert De Niro' }],
-    [{ type: 'joya_poco_vista', movieId: LIKED }],
   ])('adds the title of the liked movie to a %o reason', async (reason) => {
     expect(await recommendationsWith(reason)).toEqual({ ...reason, title: 'Casino' });
   });
 
-  it.each([[{ type: 'gustos_parecidos' }], [{ type: 'popular' }]])('passes a %o reason through', async (reason) => {
+  it.each([[{ type: 'joya_poco_vista' }], [{ type: 'gustos_parecidos' }], [{ type: 'popular' }]])('passes a %o reason through', async (reason) => {
     expect(await recommendationsWith(reason)).toEqual(reason);
   });
 

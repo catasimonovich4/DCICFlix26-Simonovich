@@ -453,6 +453,17 @@ select {
   color: #fff;
 }
 
+/* The name in a reason's short label: it moves to the second line when it does not fit after the
+   phrase, and only it is cut there, so the phrase is always whole. */
+.card__badge .reason-ref {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
 .card__title {
   margin-top: 8px;
   overflow: hidden;
@@ -767,6 +778,15 @@ select {
   .row__track {
     grid-auto-columns: 128px;
     gap: 12px;
+  }
+
+  /* On a 128px card the longest reason phrase ("Mismo director que") still takes one line. */
+  .card__badge {
+    left: 6px;
+    right: 6px;
+    bottom: 6px;
+    padding: 4px 6px;
+    font-size: 0.68rem;
   }
 
   .grid {

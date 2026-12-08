@@ -42,7 +42,7 @@ docker compose up --build
 
 | Arranque | Duración | Estado de la interfaz |
 |---|---|---|
-| Primero (cold start) | **~6–7 min**. La imputación de notas con el LLM tarda unos 6 min, porque el nivel gratuito obliga a espaciar las solicitudes; las reglas tardan ~5 s y el entrenamiento ~1 min | Se puede navegar el catálogo, ver la ficha y leer las reseñas desde el primer momento. Una tarjeta flotante muestra el progreso por etapas (Normalizando → Deduplicando → Reseñas → Imputando con IA, lote *x* de *y* → Entrenando recomendador → Listo). Las recomendaciones y los votos quedan bloqueados hasta que el sistema está `listo`, y se habilitan solos |
+| Primero (cold start) | **Entre ~6 y ~16 min**, según la carga de los servidores de Gemini. La imputación de notas con el LLM tarda de 6 a 16 min: el nivel gratuito obliga a espaciar las solicitudes y, con el modelo sobrecargado, la API responde 503 y el agente reintenta con backoff ([sección 5](#5-uso-del-llm-en-el-agente)). Las reglas tardan ~5 s y el entrenamiento ~1 min | Se puede navegar el catálogo, ver la ficha y leer las reseñas desde el primer momento. Una tarjeta flotante muestra el progreso por etapas (Normalizando → Deduplicando → Reseñas → Imputando con IA, lote *x* de *y* → Entrenando recomendador → Listo). Las recomendaciones y los votos quedan bloqueados hasta que el sistema está `listo`, y se habilitan solos |
 | Siguientes (warm start) | ~20 s (medido: 17 s), casi todo de espera al healthcheck de Mongo | Todo habilitado desde el inicio |
 
 **Modelo local (opcional, desactivado por defecto).** `asistente-ia` puede responder con un modelo local (Ollama, [sección 9](#dos-formas-de-integrar-un-llm-api-externa-y-modelo-local)) cuando Gemini no puede. Los servicios `ollama` y `ollama-pull` están en el **perfil de Compose `ollama`**, que viene apagado: la imagen oficial `ollama/ollama:0.40.21` pesa **3,47 GB** comprimida en amd64 (2,57 GB en arm64), y Compose descarga todas las imágenes **antes** de arrancar, así que con el perfil activo por defecto el primer `docker compose up` esperaría esa descarga. Sin el perfil, el stack no crea esos contenedores y `asistente-ia` funciona igual, sin respaldo: si Gemini falla, la traducción sirve lo que está en caché y el chat responde que no está disponible.
@@ -210,7 +210,7 @@ sequenceDiagram
     Note over G: fase "iniciando" (no hay documento)<br/>catálogo navegable, recomendaciones y votos bloqueados
     A->>S: phase=curando, cleaning=en_progreso
     A->>M: reglas determinísticas (~5 s)
-    A->>M: imputación con Gemini (~6 min, lotes de 40)
+    A->>M: imputación con Gemini (~6–16 min, lotes de 40)
     A->>S: phase=indexando, cleaning=terminado
     loop cada 3 s
         R->>S: ¿cleaning terminado?
@@ -251,7 +251,7 @@ Las reglas se aplican en memoria y en orden: cada una ve el resultado de la ante
 | `duplicate_vote_resolved` | Más de un voto del mismo usuario a la misma película | Gana el más reciente. Después se crea el índice único parcial `{movie_id, user_id}` | 473 |
 | `rating_imputed_llm` | Nota `null` con comentario real | Gemini infiere la nota 1–5 con una justificación | 2.129 |
 
-**Resultado:** películas de 19.842 a **19.150**; reseñas de 61.488 a **60.665**; 0 reseñas sin nota ni imputaciones fallidas. La corrida de reglas tardó 4,9 s; el paso del LLM, 356 s.
+**Resultado:** películas de 19.842 a **19.150**; reseñas de 61.488 a **60.665**; 0 reseñas sin nota ni imputaciones fallidas. La corrida de reglas tardó 4,9 s; el paso del LLM, 356 s con la API sin carga y 960 s en la corrida final, con varios 503 de "high demand" y un timeout de red reintentados (también con 0 fallas).
 
 **Decisiones**
 
@@ -291,6 +291,7 @@ Las reseñas con nota `null` y un comentario real son una ambigüedad semántica
 | JSON estricto | `responseMimeType: application/json` + `responseJsonSchema` (arreglo de `{id, rating 1–5, justification}`), `temperature: 0` |
 | Validación | Se descarta todo ítem con un `id` que no pertenece al lote, una nota no entera fuera de 1–5 o sin justificación. Los faltantes se reintentan una vez en una solicitud aparte |
 | Ritmo y cupo | Una solicitud a la vez, separadas `LLM_MIN_INTERVAL_MS` (4 s). Ante un 429 espera el `retryDelay` de la respuesta. Errores 5xx: hasta 6 intentos con backoff |
+| Resiliencia | Con el modelo sobrecargado, Gemini responde 503 ("high demand") y a veces la conexión se corta. Cada solicitud tiene un timeout de 60 s, y los 5xx y los errores de red se reintentan con backoff, hasta 6 intentos en total exponencial (5 s, 10 s, 20 s… hasta 60 s). Por eso el primer arranque tarda entre ~6 y ~16 min según la carga de la API: en la corrida final la imputación llevó 960 s, con varios 503 y un timeout de red, y terminó con 0 fallas |
 | Fallas | Sin clave, el paso queda `omitido`. Con la clave inválida o el cupo diario agotado queda `fallido`. En los dos casos la limpieza termina igual y el sistema queda usable |
 | Reanudación | Cada lote se guarda apenas llega la respuesta. El próximo arranque con clave corre solo el paso pendiente, sobre lo que sigue en `null` |
 | Trazabilidad | Cada nota queda con `rating_imputed: true`. En `audit_log` se guarda el comentario, la nota y la justificación del modelo |
@@ -303,7 +304,7 @@ Las reseñas con nota `null` y un comentario real son una ambigüedad semántica
 
 **Por qué el agente usa la API y el asistente tiene respaldo local:** el proyecto tiene un modelo local (`ollama`, [sección 9](#dos-formas-de-integrar-un-llm-api-externa-y-modelo-local)), pero el agente **no** lo usa:
 
-- **Tiempo:** imputar ~2.100 reseñas en CPU llevaría demasiado. Con `qwen2.5:1.5b` en la máquina de prueba (12 núcleos), cada texto corto tarda unos 2 s y la primera solicitud ~30 s mientras carga el modelo. Con lotes de 40 serían varios minutos por lote, y el cold start dejaría de ser de ~6 min.
+- **Tiempo:** imputar ~2.100 reseñas en CPU llevaría demasiado. Con `qwen2.5:1.5b` en la máquina de prueba (12 núcleos), cada texto corto tarda unos 2 s y la primera solicitud ~30 s mientras carga el modelo. Con lotes de 40 serían varios minutos por lote, y el cold start dejaría de ser de ~6 a ~16 min.
 - **Calidad:** un modelo de 1.500 millones de parámetros sigue peor un esquema JSON estricto y matiza peor el tono de una reseña. Una nota mal imputada queda en la base y alimenta al recomendador; una traducción o una respuesta del chat flojas solo se leen una vez, y además la traducción se reemplaza cuando vuelve Gemini.
 - **Disponibilidad:** el respaldo es opcional (perfil `ollama`, apagado por defecto), y aun con el perfil activo el modelo se descarga en segundo plano y puede no estar listo durante el cold start, justo cuando el agente lo necesitaría.
 
@@ -363,7 +364,7 @@ Con un tercio del catálogo sin una sola reseña, el filtrado colaborativo no al
    | 5 | "Popular entre usuarios con gustos parecidos" | Sin vínculo de contenido, y el SVD es el componente que más la subió |
    | 6 | "Popular entre todos" | Ninguna de las anteriores, o el usuario no tiene reseñas y recibe el top por WR |
 
-   "Gustos parecidos" va al final a propósito: el SVD no aprende gustos individuales en este dataset (empata con el baseline de sesgos), así que esa etiqueta solo explica lo que ningún vínculo de contenido explica. Se muestra como chip en el héroe y en las tarjetas, con el detalle en un tooltip. Formato del campo `reason` en [`docs/contratos.md`](docs/contratos.md#http--recomendador-interno-red_back).
+   "Gustos parecidos" va al final a propósito: el SVD no aprende gustos individuales en este dataset (empata con el baseline de sesgos), así que esa etiqueta solo explica lo que ningún vínculo de contenido explica. El héroe muestra el texto completo. Las tarjetas muestran una versión corta que siempre entra en dos líneas ("Con *Actor*", "Mismo director que *X*", "Porque te gustó *X*", "Gustos parecidos a los tuyos"): si el nombre no entra, se corta solo el nombre con puntos suspensivos, nunca la frase. En los dos casos el detalle está en el tooltip. Formato del campo `reason` en [`docs/contratos.md`](docs/contratos.md#http--recomendador-interno-red_back).
 
    **Distribución de los motivos** en los top 10 de los 2.000 usuarios (20.000 recomendaciones):
 
@@ -380,7 +381,7 @@ Con un tercio del catálogo sin una sola reseña, el filtrado colaborativo no al
 
 | Héroe con el motivo | Fila "Recomendadas para vos" |
 |---|---|
-| ![Héroe de The Incredibles con el motivo "Con Holly Hunter (también en Broadcast News)"](docs/capturas/motivos-heroe.jpg) | ![Tarjetas con motivos de actor, director, "Porque te gustó" y "Popular entre todos"](docs/capturas/motivos-recomendadas.jpg) |
+| ![Héroe de The Incredibles con el motivo "Con Holly Hunter (también en Broadcast News)"](docs/capturas/motivos-heroe.jpg) | ![Tarjetas con motivos cortos: "Mismo director que", "Con" y "Porque te gustó", con el título largo truncado](docs/capturas/motivos-recomendadas.jpg) |
 
 ### Baja latencia
 

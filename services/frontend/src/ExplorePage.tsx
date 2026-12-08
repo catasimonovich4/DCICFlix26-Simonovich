@@ -70,7 +70,7 @@ function describeReason(reason?: Reason): { label: ReactNode; detail: string } {
     case 'joya_poco_vista':
       return {
         label: <>Joya poco vista</>,
-        detail: `Nadie la reseñó todavía: llegó por su parecido${reason.title ? ` con ${reason.title}` : ' con lo que te gusta'}.`,
+        detail: 'Nadie la reseñó todavía: llegó por su parecido con el conjunto de lo que te gusta y su nota en IMDb.',
       };
     default:
       return POPULAR;

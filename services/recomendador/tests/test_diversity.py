@@ -132,39 +132,49 @@ def rows(content, *movie_ids: str) -> np.ndarray:
 
 
 @pytest.mark.parametrize(
-    ("movie", "references", "lift", "expected"),
+    ("movie", "liked", "close", "lift", "expected"),
     [
-        # The SVD part lifted it most.
-        ("lee-1", ("saga-1",), (0.3, 0.1, 0.05), {"type": "gustos_parecidos"}),
-        # Content first; a liked movie shares the director (checked before the cast).
-        ("lee-1", ("saga-1",), (0.0, 0.2, 0.05), {"type": "mismo_director", "movieId": "saga-1", "director": "Ann Lee"}),
-        # Content first; the director only matches a less similar reference, still preferred to the cast.
-        ("saga-2", ("ray-1", "lee-2"), (0.0, 0.2, 0.0), {"type": "mismo_director", "movieId": "lee-2", "director": "Ann Lee"}),
-        # Content first; shared actor, no shared director.
-        ("ray-1", ("saga-1",), (0.0, 0.2, 0.05), {"type": "mismo_actor", "movieId": "saga-1", "actor": "Tom Ray"}),
-        # Content first; nothing shared but the similarity.
-        ("other", ("loner",), (0.0, 0.2, 0.05), {"type": "porque_te_gusto", "movieId": "loner"}),
-        # Content first but no liked movie is similar enough.
-        ("other", (), (0.0, 0.2, 0.05), {"type": "popular"}),
-        # Quality first.
-        ("lee-1", ("saga-1",), (0.0, 0.05, 0.2), {"type": "popular"}),
+        # A shared director comes first, even when the SVD part lifted the movie most.
+        ("lee-1", ("saga-1",), 1, (0.3, 0.1, 0.05), {"type": "mismo_director", "movieId": "saga-1", "director": "Ann Lee"}),
+        # ...and even below the similarity threshold.
+        ("lee-1", ("saga-1",), 0, (0.3, 0.1, 0.05), {"type": "mismo_director", "movieId": "saga-1", "director": "Ann Lee"}),
+        # The director only matches a less similar liked movie: still preferred to the cast.
+        ("saga-2", ("ray-1", "lee-2"), 2, (0.0, 0.2, 0.0), {"type": "mismo_director", "movieId": "lee-2", "director": "Ann Lee"}),
+        # Shared actor, no shared director.
+        ("ray-1", ("saga-1",), 1, (0.3, 0.1, 0.05), {"type": "mismo_actor", "movieId": "saga-1", "actor": "Tom Ray"}),
+        # Nothing shared, but a liked movie is similar enough: the most similar one is the reference.
+        ("other", ("loner", "saga-1"), 1, (0.5, 0.1, 0.0), {"type": "porque_te_gusto", "movieId": "loner"}),
+        # No content link: the SVD explains it only if its part lifted the movie most.
+        ("other", ("loner",), 0, (0.3, 0.1, 0.05), {"type": "gustos_parecidos"}),
+        ("other", ("loner",), 0, (0.0, 0.2, 0.05), {"type": "popular"}),
+        ("other", (), 0, (0.0, 0.05, 0.2), {"type": "popular"}),
     ],
 )
-def test_choose_reason_for_reviewed_movies(content, movie, references, lift, expected):
-    assert choose_reason(content, content.index[movie], True, rows(content, *references), *lift) == expected
+def test_choose_reason_puts_content_links_first(content, movie, liked, close, lift, expected):
+    assert choose_reason(content, content.index[movie], True, rows(content, *liked), close, *lift) == expected
 
 
-def test_never_reviewed_movie_reached_by_content_is_a_hidden_gem(content):
-    loner, refs = content.index["loner"], rows(content, "other")
+def test_never_reviewed_movie_without_a_content_link_is_a_hidden_gem(content):
+    loner = content.index["loner"]
     # A large SVD lift does not count: the SVD knows nothing of a movie without reviews.
-    assert choose_reason(content, loner, False, refs, 0.5, 0.2, 0.0) == {"type": "joya_poco_vista", "movieId": "other"}
-    assert choose_reason(content, loner, False, refs, 0.5, 0.0, 0.2) == {"type": "popular"}
+    assert choose_reason(content, loner, False, rows(content, "saga-1"), 0, 0.5, 0.2, 0.0) == {"type": "joya_poco_vista"}
+    assert choose_reason(content, loner, False, rows(content), 0, 0.0, 0.0, 0.2) == {"type": "joya_poco_vista"}
 
 
-def test_recommend_explains_a_never_reviewed_movie_as_a_hidden_gem(content):
+def test_never_reviewed_movie_with_a_content_link_is_explained_by_it(content):
+    loner = content.index["loner"]
+    reason = choose_reason(content, loner, False, rows(content, "other"), 1, 0.5, 0.2, 0.0)
+    assert reason == {"type": "porque_te_gusto", "movieId": "other"}
+
+
+def test_recommend_explains_by_content_before_the_svd(content):
     reviewed = [True] * 8 + [False]  # nobody reviewed "loner"
-    svd = FixedScores([3.0] * 9, reviewed)
-    seen = pd.DataFrame([("other", 5)], columns=["movie_id", "rating"])
-    items = recommend(content, svd, HybridWeights(svd=0.5, content=0.35, quality=0.15), "usr_0001", seen, mmr_lambda=0.7)
+    svd = FixedScores([3.0] * 8 + [1.0], reviewed)
+    seen = pd.DataFrame([("saga-1", 5)], columns=["movie_id", "rating"])
+    items = recommend(content, svd, HybridWeights(svd=0.3, content=0.45, quality=0.25), "usr_0001", seen, mmr_lambda=0.7)
     reasons = {item["movieId"]: item["reason"] for item in items}
-    assert reasons["loner"] == {"type": "joya_poco_vista", "movieId": "other"}
+    assert reasons["saga-2"] == {"type": "mismo_director", "movieId": "saga-1", "director": "Ann Lee"}
+    assert reasons["ray-1"] == {"type": "mismo_actor", "movieId": "saga-1", "actor": "Tom Ray"}
+    assert reasons["loner"] == {"type": "joya_poco_vista"}
+    # "other" shares nothing with Space Saga: whatever explains it, it is not a content reason.
+    assert reasons["other"]["type"] in {"gustos_parecidos", "popular"}

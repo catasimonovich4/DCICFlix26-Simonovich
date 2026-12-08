@@ -277,18 +277,18 @@ Los dos responden `503 {"detail": "..."}` mientras no hay modelo cargado y `422`
 - `score`: en las recomendaciones, `α·svd + β·contenido + γ·calidad` con cada componente normalizado a [0, 1] entre los candidatos del usuario; en los similares, `w_sim·coseno + w_q·WR_normalizado`. Pesos en `docker-compose.yml`.
 - **Orden de las recomendaciones:** no es el de `score`. Los 100 mejores candidatos por `score` se reordenan con **MMR** (Maximal Marginal Relevance): en cada paso entra el que maximiza `λ·score − (1−λ)·máx_coseno_TF-IDF` con lo ya elegido (`MMR_LAMBDA`, default 0,7; con 1 no se reordena). La lista arranca "sembrada" con el top 10 global por WR, como si ya lo contuviera: esas películas quedan para la fila "Mejor valoradas" y lo que se les parece paga la penalización (detalle y medición en [`docs/evaluacion.md`](evaluacion.md)). El usuario sin reseñas recibe el top por WR reordenado con MMR, sin siembra.
 - **Similares:** el top 20 por `score` entre los 100 vecinos más cercanos, con como máximo `SIMILAR_MAX_PER_GROUP` (default 3) películas de una misma saga o de un mismo director. La saga sale del título (hasta el subtítulo y sin número de secuela: *The Godfather: Part II* → `the godfather`); es una heurística, el dataset no trae sagas.
-- `reason` (solo en las recomendaciones): se elige al precalcular, según qué componente subió más a la película por encima de la media de los candidatos del usuario (`α·svd`, `β·contenido` o `γ·calidad`) y qué comparte con las películas que el usuario puntuó alto. "Referencia" es una película que puntuó 4–5 (o, si no tiene, a partir de su propia media) con coseno ≥ 0,1 con la recomendada.
+- `reason` (solo en las recomendaciones): se elige al precalcular, **primero por los vínculos de contenido** con las películas que el usuario puntuó alto (4–5 o, si no tiene, desde su propia media), sin importar los pesos. Se evalúa en este orden y gana la primera regla que se cumple:
 
-  | `type` | Campos extra | Cuándo |
-  |---|---|---|
-  | `gustos_parecidos` | — | Domina el SVD |
-  | `mismo_director` | `movieId`, `director` | Domina el contenido y una referencia comparte director (la más parecida que lo comparta) |
-  | `mismo_actor` | `movieId`, `actor` | Domina el contenido, ninguna referencia comparte director y una comparte actor |
-  | `porque_te_gusto` | `movieId` | Domina el contenido y la referencia más parecida no comparte director ni actor |
-  | `joya_poco_vista` | `movieId` | La película no tiene reseñas válidas (el SVD no la conoce), el contenido aporta más que la calidad y hay referencia |
-  | `popular` | — | Domina la calidad, no hay referencia, o el usuario no tiene reseñas |
+  | Orden | `type` | Campos extra | Cuándo |
+  |---:|---|---|---|
+  | 1 | `mismo_director` | `movieId`, `director` | Comparte director con una película que le gustó (la más parecida que lo comparta) |
+  | 2 | `mismo_actor` | `movieId`, `actor` | Comparte uno de los 3 actores principales con una película que le gustó |
+  | 3 | `porque_te_gusto` | `movieId` | Una película que le gustó tiene coseno TF-IDF ≥ 0,1 con la recomendada (la más parecida) |
+  | 4 | `joya_poco_vista` | — | Sin vínculo de contenido y sin reseñas válidas (el SVD no la conoce) |
+  | 5 | `gustos_parecidos` | — | Sin vínculo de contenido, y la parte del SVD (`α·svd`) es la que más la subió por encima de la media de los candidatos del usuario |
+  | 6 | `popular` | — | Ninguna de las anteriores, o el usuario no tiene reseñas |
 
-  `movieId` es la referencia. El gateway le agrega su `title` (`null` si ya no existe).
+  `movieId` es la película que le gustó. El gateway le agrega su `title` (`null` si ya no existe). "Gustos parecidos" va al final a propósito: en este dataset el SVD no supera al baseline de sesgos ([`docs/evaluacion.md`](evaluacion.md)), así que solo explica lo que ningún vínculo de contenido explica.
 
 ## Mongo — caché de traducciones (`translations`)
 

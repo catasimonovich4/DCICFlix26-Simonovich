@@ -165,10 +165,10 @@ export interface UserSummary {
 
 /** Why a movie is recommended; `movieId` and `title` are the liked movie it is explained by (docs/contratos.md). */
 export type Reason =
-  | { type: 'porque_te_gusto' | 'joya_poco_vista'; movieId: string; title: string | null }
+  | { type: 'porque_te_gusto'; movieId: string; title: string | null }
   | { type: 'mismo_director'; movieId: string; title: string | null; director: string }
   | { type: 'mismo_actor'; movieId: string; title: string | null; actor: string }
-  | { type: 'gustos_parecidos' | 'popular' };
+  | { type: 'joya_poco_vista' | 'gustos_parecidos' | 'popular' };
 
 export interface RecommendedMovie {
   movieId: string;
